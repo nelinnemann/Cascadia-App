@@ -73,7 +73,7 @@ const categoryOrderRank = (file: FileRecord): number => {
  * PDF drawings, then thumbnails/previews.
  */
 const extensionOrderRank = (file: FileRecord): number => {
-  const name = String(file.originalFileName ?? file.fileName ?? '').toLowerCase()
+  const name = file.originalFileName.toLowerCase()
   const ext = name.split('.').pop() ?? ''
   if (ext === 'dwg' || ext === 'dxf') return 0
   if (ext === 'step' || ext === 'stp' || ext === 'iges' || ext === 'igs') return 1
