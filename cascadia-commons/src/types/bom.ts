@@ -78,6 +78,14 @@ export interface BOMTreeNode {
    * under one parent are told apart by these. Absent on roots.
    */
   referenceDesignator?: string | null
+  /**
+   * The incoming BOM line's caller metadata (the edge's `metadata` column):
+   * free-form JSON the writer of the line owns. The connector puts the
+   * profile length of a parameter-driven part here (`ProfileLength`), so one
+   * part item can appear at several lengths on different lines. Absent on
+   * roots.
+   */
+  metadata?: Record<string, unknown> | null
   /** Display-only item number + revision + execution. */
   designation?: string
   children?: Array<BOMTreeNode>

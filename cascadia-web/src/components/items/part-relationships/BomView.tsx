@@ -54,6 +54,23 @@ export function BomView({
     )
   const showOption = Boolean(optionModel) || hasOption(bomNodes)
 
+  // A parameter-driven profile carries its length on the BOM line, in the
+  // edge's metadata (the connector writes `ProfileLength`). Show the column
+  // only when a line actually has one, so an ordinary BOM looks unchanged.
+  const profileLengthOf = (node: BOMTreeNode): string | null => {
+    const value = node.metadata?.ProfileLength
+    return typeof value === 'string' || typeof value === 'number'
+      ? String(value)
+      : null
+  }
+  const hasProfileLength = (list: Array<BOMTreeNode>): boolean =>
+    list.some(
+      (n) =>
+        profileLengthOf(n) !== null ||
+        (n.children ? hasProfileLength(n.children) : false),
+    )
+  const showProfileLength = hasProfileLength(bomNodes)
+
   // BOM tree columns
   const bomColumns: Array<ColumnDefinition> = [
     {
@@ -122,6 +139,21 @@ export function BomView({
         <span className="text-xs text-slate-500">{node.findNumber ?? '—'}</span>
       ),
     },
+    ...(showProfileLength
+      ? [
+          {
+            id: 'profileLength',
+            label: 'Length',
+            width: 'w-20 flex-shrink-0',
+            align: 'center',
+            renderCell: (node: BOMTreeNode) => (
+              <span className="text-xs font-mono text-slate-500">
+                {profileLengthOf(node) ?? '—'}
+              </span>
+            ),
+          } satisfies ColumnDefinition,
+        ]
+      : []),
     ...(showOption
       ? [
           {
