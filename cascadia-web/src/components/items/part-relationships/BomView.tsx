@@ -59,9 +59,13 @@ export function BomView({
   // only when a line actually has one, so an ordinary BOM looks unchanged.
   const profileLengthOf = (node: BOMTreeNode): string | null => {
     const value = node.metadata?.ProfileLength
-    return typeof value === 'string' || typeof value === 'number'
-      ? String(value)
-      : null
+    if (typeof value !== 'string' && typeof value !== 'number') return null
+    // The exporter prints the unit on its column header (`ProfileLength, cm`),
+    // and the connector stores it verbatim; never assume millimetres here.
+    const unit = node.metadata?.ProfileLengthUnit
+    return typeof unit === 'string' && unit !== ''
+      ? `${String(value)} ${unit}`
+      : String(value)
   }
   const hasProfileLength = (list: Array<BOMTreeNode>): boolean =>
     list.some(
