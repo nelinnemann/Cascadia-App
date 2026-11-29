@@ -2,12 +2,15 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 /**
- * The CAD BOM virtual rows: parsing, the dynamic column union and the sorts.
+ * The CAD BOM virtual rows: parsing, the column union and default-visible set,
+ * the display formatting and the `Line` order.
  *
  * These are the whole of the data behaviour of the local-parts table. The
- * values must survive verbatim — `"1000.00"` is what the connector wrote, and
- * this table has no business turning it into `1000` or guessing a unit — so
- * the tests pin the exact cell text as well as the orders.
+ * parsed values must survive verbatim — `"1000.00"` is what the connector
+ * wrote, and this table has no business turning it into `1000` in the data —
+ * so the tests pin the stored value separately from the display text. Display
+ * formatting is the one deliberate rewrite: a plain decimal loses its trailing
+ * zeros (`"88.900000"` shows as `"88.9"`).
  *
  * Run: npx vitest run cascadia-web/src/components/items/part-relationships/cadBom.test.ts
  */
@@ -19,9 +22,10 @@ import {
   buildCadBomColumns,
   cadBomCellText,
   compareCadBomLines,
+  defaultVisibleColumnIds,
+  formatCadBomCellValue,
   isCadBomCellMissing,
   parseCadBom,
-  sortCadBomRows,
 } from './cadBom'
 import type { CadBomColumn, CadBomRow } from './cadBom'
 
@@ -56,6 +60,30 @@ const attributes: Record<string, unknown> = {
       Quantity: '1',
       Properties: { Size: 'DN80', Material: '1.4404' },
       Source: 'local',
+    },
+  ],
+}
+
+/**
+ * One row carrying every default-visible property key plus two unknown ones,
+ * in an order that is neither the default column order nor alphabetical.
+ */
+const standardAttributes: Record<string, unknown> = {
+  [CAD_BOM_ATTRIBUTE]: [
+    {
+      Line: '1',
+      CadName: 'Pipe-DN80',
+      Type: 'Pipe',
+      Quantity: '1',
+      Properties: {
+        Material: '1.4404',
+        Thickness: '3.6',
+        Subcategory: 'Pipe',
+        Standard: 'EN 10220',
+        Size: 'DN80',
+        Zeta: 'z',
+        Alpha: 'a',
+      },
     },
   ],
 }
@@ -143,39 +171,139 @@ describe('parseCadBom', () => {
 })
 
 describe('buildCadBomColumns', () => {
-  it('is Name, Type, Qty then the Properties union in first-appearance order', () => {
+  it('is Name, Type, Qty then the Properties union with the known keys first', () => {
     const columns = buildCadBomColumns(parseCadBom(attributes))
     expect(columns.map((entry) => entry.label)).toEqual([
       'Name',
       'Type',
       'Qty',
-      'Standard',
       'Size',
-      'ProfileLength',
+      'Standard',
       'Material',
+      'ProfileLength',
     ])
-    // Name and Qty are the row's identity; only Type and Properties are optional.
+    // Name is the row's identity; every other column can be hidden.
     expect(
       columns.filter((entry) => !entry.hideable).map((entry) => entry.label),
-    ).toEqual(['Name', 'Qty'])
+    ).toEqual(['Name'])
   })
 
   it('has no columns for a missing attribute', () => {
     const columns = buildCadBomColumns(parseCadBom(undefined))
     expect(columns.map((entry) => entry.label)).toEqual(['Name', 'Type', 'Qty'])
   })
+
+  it('orders the default-visible keys as specified, whatever order the row uses them in', () => {
+    const columns = buildCadBomColumns(parseCadBom(standardAttributes))
+    expect(columns.map((entry) => entry.label)).toEqual([
+      'Name',
+      'Type',
+      'Qty',
+      'Subcategory',
+      'Size',
+      'Thickness',
+      'Standard',
+      'Material',
+      'Zeta',
+      'Alpha',
+    ])
+  })
+
+  it('keeps unknown property keys after the known ones, in first-appearance order, hidden by default', () => {
+    const rows = parseCadBom(standardAttributes)
+    // The two unknown keys are last, in the order the row lists them.
+    expect(
+      buildCadBomColumns(rows)
+        .map((entry) => entry.label)
+        .slice(-2),
+    ).toEqual(['Zeta', 'Alpha'])
+    expect(column(rows, 'property:Zeta').defaultVisible).toBe(false)
+    expect(column(rows, 'property:Alpha').defaultVisible).toBe(false)
+    expect(column(rows, 'property:Material').defaultVisible).toBe(true)
+  })
+})
+
+describe('defaultVisibleColumnIds', () => {
+  it('is Name, Type, Qty and the common mechanical properties', () => {
+    const columns = buildCadBomColumns(parseCadBom(standardAttributes))
+    expect(defaultVisibleColumnIds(columns)).toEqual([
+      'name',
+      'type',
+      'qty',
+      'property:Subcategory',
+      'property:Size',
+      'property:Thickness',
+      'property:Standard',
+      'property:Material',
+    ])
+  })
+
+  it('leaves every unknown property column off, even when the column exists', () => {
+    const columns = buildCadBomColumns(parseCadBom(attributes))
+    expect(columns.map((entry) => entry.id)).toContain('property:ProfileLength')
+    expect(defaultVisibleColumnIds(columns)).not.toContain(
+      'property:ProfileLength',
+    )
+  })
+})
+
+describe('formatCadBomCellValue', () => {
+  it('drops trailing zeros from a plain decimal', () => {
+    expect(formatCadBomCellValue('2.000000')).toBe('2')
+    expect(formatCadBomCellValue('88.900000')).toBe('88.9')
+    expect(formatCadBomCellValue('114.300000')).toBe('114.3')
+    expect(formatCadBomCellValue('86')).toBe('86')
+    expect(formatCadBomCellValue('1000.00')).toBe('1000')
+    expect(formatCadBomCellValue('-12.500')).toBe('-12.5')
+    expect(formatCadBomCellValue('0.000')).toBe('0')
+  })
+
+  it('leaves every non-decimal value verbatim', () => {
+    expect(formatCadBomCellValue('DN80')).toBe('DN80')
+    expect(formatCadBomCellValue('EN 10253-4')).toBe('EN 10253-4')
+    // Ends in a non-zero digit, so nothing is trimmed.
+    expect(formatCadBomCellValue('1.4404')).toBe('1.4404')
+    expect(formatCadBomCellValue('2,5')).toBe('2,5')
+    expect(formatCadBomCellValue(' 86 ')).toBe(' 86 ')
+  })
+
+  it('formats numeric values as well as numeric strings', () => {
+    expect(formatCadBomCellValue(2)).toBe('2')
+    expect(formatCadBomCellValue(88.9)).toBe('88.9')
+    expect(formatCadBomCellValue(114.3)).toBe('114.3')
+  })
+
+  it('renders a missing value as the missing marker', () => {
+    expect(formatCadBomCellValue(null)).toBe(MISSING_CELL)
+    expect(formatCadBomCellValue(undefined)).toBe(MISSING_CELL)
+    expect(formatCadBomCellValue('')).toBe(MISSING_CELL)
+    expect(formatCadBomCellValue('   ')).toBe(MISSING_CELL)
+  })
 })
 
 describe('cadBomCellText', () => {
-  const rows = parseCadBom(attributes)
-
-  it('renders values verbatim and missing values as an em dash', () => {
-    const name = column(rows, 'property:Standard')
-    expect(cadBomCellText(rowAt(rows, 1), name)).toBe('EN 10253-4')
+  it('formats a plain decimal for display while the row keeps the connector text', () => {
+    const rows = parseCadBom(attributes)
     const profileLength = column(rows, 'property:ProfileLength')
-    expect(cadBomCellText(rowAt(rows, 1), profileLength)).toBe('1000.00')
-    expect(cadBomCellText(rowAt(rows, 0), profileLength)).toBe(MISSING_CELL)
-    expect(isCadBomCellMissing(rowAt(rows, 0), profileLength)).toBe(true)
+    expect(cadBomCellText(rowAt(rows, 1), profileLength)).toBe('1000')
+    // Display formatting never touches the parsed value.
+    expect(rowAt(rows, 1).properties.ProfileLength).toBe('1000.00')
+  })
+
+  it('renders strings verbatim and missing values as the missing marker', () => {
+    const rows = parseCadBom(attributes)
+    expect(
+      cadBomCellText(rowAt(rows, 1), column(rows, 'property:Standard')),
+    ).toBe('EN 10253-4')
+    expect(
+      cadBomCellText(rowAt(rows, 0), column(rows, 'property:ProfileLength')),
+    ).toBe(MISSING_CELL)
+    expect(
+      isCadBomCellMissing(
+        rowAt(rows, 0),
+        column(rows, 'property:ProfileLength'),
+      ),
+    ).toBe(true)
     expect(cadBomCellText(rowAt(rows, 2), column(rows, 'type'))).toBe(
       MISSING_CELL,
     )
@@ -199,14 +327,15 @@ describe('cadBomCellText', () => {
   })
 })
 
-describe('sortCadBomRows', () => {
-  const rows = parseCadBom(attributes)
-  const columns = buildCadBomColumns(rows)
-
-  it('defaults to Line order, numeric-aware', () => {
-    const ordered = sortCadBomRows(rows, columns, null)
-    expect(ordered.map((row) => row.line)).toEqual(['1', '2', '10'])
-    // The input keeps its wire order.
+describe('compareCadBomLines', () => {
+  it('orders numeric lines numerically and leaves the input order untouched', () => {
+    const rows = parseCadBom(attributes)
+    expect([...rows].sort(compareCadBomLines).map((row) => row.line)).toEqual([
+      '1',
+      '2',
+      '10',
+    ])
+    // The parsed rows keep the connector's wire order.
     expect(rows.map((row) => row.line)).toEqual(['2', '10', '1'])
   })
 
@@ -221,55 +350,5 @@ describe('sortCadBomRows', () => {
       'A',
       'B',
     ])
-  })
-
-  it('sorts a clicked column ascending and descending', () => {
-    const nameColumn = column(rows, 'name')
-    const ascending = sortCadBomRows(rows, columns, {
-      id: nameColumn.id,
-      direction: 'asc',
-    })
-    expect(ascending.map((row) => row.cadName)).toEqual([
-      'Elbow-EN-10253-4-90-DN80x2',
-      'Flange-EN-1092-1-DN80',
-      'Pipe-DN80',
-    ])
-    const descending = sortCadBomRows(rows, columns, {
-      id: nameColumn.id,
-      direction: 'desc',
-    })
-    expect(descending.map((row) => row.cadName)).toEqual([
-      'Pipe-DN80',
-      'Flange-EN-1092-1-DN80',
-      'Elbow-EN-10253-4-90-DN80x2',
-    ])
-  })
-
-  it('sorts a dynamic property column numerically without rewriting it', () => {
-    const values = parseCadBom({
-      [CAD_BOM_ATTRIBUTE]: [
-        { Line: '1', CadName: 'C', Properties: { Length: '1000.00' } },
-        { Line: '2', CadName: 'A', Properties: { Length: '80' } },
-        { Line: '3', CadName: 'B', Properties: { Length: '900' } },
-      ],
-    })
-    const length = column(values, 'property:Length')
-    const ordered = sortCadBomRows(values, buildCadBomColumns(values), {
-      id: length.id,
-      direction: 'asc',
-    })
-    expect(ordered.map((row) => cadBomCellText(row, length))).toEqual([
-      '80',
-      '900',
-      '1000.00',
-    ])
-  })
-
-  it('falls back to Line order when the sorted column does not exist', () => {
-    const ordered = sortCadBomRows(rows, columns, {
-      id: 'property:Missing',
-      direction: 'asc',
-    })
-    expect(ordered.map((row) => row.line)).toEqual(['1', '2', '10'])
   })
 })
