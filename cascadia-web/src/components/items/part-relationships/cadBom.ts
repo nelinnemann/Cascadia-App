@@ -10,16 +10,17 @@
  * instead, and the BOM tab renders it as flat virtual rows beside the real
  * tree — they are neither items nor relationship edges.
  *
- * Everything here is pure so the parsing, the column union and the sort
- * orders can be exercised without a browser: the component owns only the
- * interaction state (which optional columns are hidden, which column sorts).
+ * Everything here is pure so the parsing, the column union, the default-visible
+ * set and the cell text can be exercised without a browser: `CadBomTable` owns
+ * only the interaction state (which columns are visible) and hands the rows to
+ * the mainline `DataGrid`, which owns the grid and its sorting.
  */
 
 /** The `attributes` key the connector writes the local-part rows to. */
 export const CAD_BOM_ATTRIBUTE = 'CAD_BOM'
 
 /** Cell text where a row carries no value. */
-export const MISSING_CELL = '—'
+export const MISSING_CELL = '-'
 
 /** Column id prefix for a dynamic `Properties` column. */
 const PROPERTY_COLUMN_PREFIX = 'property:'
@@ -32,13 +33,22 @@ const PROPERTY_COLUMN_PREFIX = 'property:'
  */
 const RESERVED_PROPERTY_KEYS = new Set(['Type'])
 
-export type CadBomSortDirection = 'asc' | 'desc'
+/**
+ * The `Properties` keys the table shows by default, in the order they appear
+ * after Name, Type and Qty. A key no row carries has no column at all, so this
+ * is a preference list, not a guarantee; every other property key still gets a
+ * column, hidden until the user turns it on in the Columns menu.
+ */
+export const DEFAULT_VISIBLE_PROPERTY_KEYS = [
+  'Subcategory',
+  'Size',
+  'Thickness',
+  'Standard',
+  'Material',
+] as const
 
-export interface CadBomSort {
-  /** A `CadBomColumn['id']`. */
-  id: string
-  direction: CadBomSortDirection
-}
+/** A plain decimal: optional sign, digits, optional fraction. */
+const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/
 
 export interface CadBomRow {
   /** `Line`: the connector's own line number; the default order. */
@@ -64,20 +74,19 @@ export interface CadBomColumn {
   kind: CadBomColumnKind
   /** Set only on a `property` column. */
   propertyKey: string | null
-  /**
-   * False for Name and Qty: they are part of the row's identity, so the
-   * column menu does not offer to hide them.
-   */
+  /** False only for Name: it is the row's identity, so it cannot be hidden. */
   hideable: boolean
-  /** Width classes, mirroring the BOM tree's column tokens. */
+  /** Whether the Columns menu shows it before the user changes anything. */
+  defaultVisible: boolean
+  /** Width for the DataGrid column's `meta`. */
   width: string
   align: 'left' | 'center'
 }
 
 /**
  * A stable, numeric-aware collator. It is created once because it is the
- * fallback comparison for every column: `"DN80"` sorts after `"DN8"` and
- * `"10"` after `"2"`, and plain strings compare case-insensitively.
+ * fallback comparison for every value: `"DN80"` sorts after `"DN8"` and `"10"`
+ * after `"2"`, and plain strings compare case-insensitively.
  */
 const collator = new Intl.Collator('en', {
   numeric: true,
@@ -96,6 +105,21 @@ function textOf(value: unknown): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Display text for one value: a plain decimal loses its trailing zeros
+ * (`"2.000000"` -> `"2"`, `"88.900000"` -> `"88.9"`), every other value is
+ * shown verbatim, and a missing value is `MISSING_CELL`.
+ *
+ * This formats for display only. The parsed row keeps exactly the text the
+ * connector wrote, so a later save or export still sees `"2.000000"`.
+ */
+export function formatCadBomCellValue(value: unknown): string {
+  const text = textOf(value)
+  if (text === null) return MISSING_CELL
+  if (!PLAIN_DECIMAL.test(text)) return text
+  return text.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -152,10 +176,12 @@ export function parseCadBom(
 }
 
 /**
- * Name, Type and Qty, then one column per distinct `Properties` key. The key
- * order is first appearance across the rows, so the table is stable from one
- * render to the next; it is not sorted, because the connector's property
- * order is the only statement anyone made about it.
+ * Name, Type and Qty, then one column per distinct `Properties` key.
+ *
+ * The property columns are ordered by `DEFAULT_VISIBLE_PROPERTY_KEYS` first —
+ * that is the default-visible set a workshop table needs — and then the
+ * remaining keys in first appearance across the rows, so an unknown property
+ * still gets a column but starts hidden and never displaces a known one.
  */
 export function buildCadBomColumns(
   rows: Array<CadBomRow>,
@@ -167,7 +193,8 @@ export function buildCadBomColumns(
       kind: 'name',
       propertyKey: null,
       hideable: false,
-      width: 'w-64 flex-shrink-0',
+      defaultVisible: true,
+      width: '220px',
       align: 'left',
     },
     {
@@ -176,7 +203,8 @@ export function buildCadBomColumns(
       kind: 'type',
       propertyKey: null,
       hideable: true,
-      width: 'w-20 flex-shrink-0',
+      defaultVisible: true,
+      width: '90px',
       align: 'center',
     },
     {
@@ -184,32 +212,59 @@ export function buildCadBomColumns(
       label: 'Qty',
       kind: 'qty',
       propertyKey: null,
-      hideable: false,
-      width: 'w-14 flex-shrink-0',
+      hideable: true,
+      defaultVisible: true,
+      width: '70px',
       align: 'center',
     },
   ]
 
+  // First appearance is the connector's property order — the only statement
+  // anyone made about it — and it is stable from one render to the next.
+  const propertyKeys: Array<string> = []
   const seen = new Set<string>()
   for (const row of rows) {
     for (const key of Object.keys(row.properties)) {
       if (seen.has(key) || RESERVED_PROPERTY_KEYS.has(key)) continue
       seen.add(key)
-      columns.push({
-        id: `${PROPERTY_COLUMN_PREFIX}${key}`,
-        label: key,
-        kind: 'property',
-        propertyKey: key,
-        hideable: true,
-        width: 'w-28 flex-shrink-0',
-        align: 'left',
-      })
+      propertyKeys.push(key)
     }
+  }
+
+  const defaultKeys = DEFAULT_VISIBLE_PROPERTY_KEYS.filter((key) =>
+    seen.has(key),
+  )
+  const defaultKeySet = new Set<string>(defaultKeys)
+  const orderedKeys = [
+    ...defaultKeys,
+    ...propertyKeys.filter((key) => !defaultKeySet.has(key)),
+  ]
+
+  for (const key of orderedKeys) {
+    columns.push({
+      id: `${PROPERTY_COLUMN_PREFIX}${key}`,
+      label: key,
+      kind: 'property',
+      propertyKey: key,
+      hideable: true,
+      defaultVisible: defaultKeySet.has(key),
+      width: '120px',
+      align: 'left',
+    })
   }
   return columns
 }
 
-/** The value behind one cell, for display and for sorting. */
+/** The column ids shown before the user opens the Columns menu. */
+export function defaultVisibleColumnIds(
+  columns: Array<CadBomColumn>,
+): Array<string> {
+  return columns
+    .filter((column) => column.defaultVisible)
+    .map((column) => column.id)
+}
+
+/** The value behind one cell, for display and for DataGrid's accessor. */
 export function cadBomColumnValue(
   row: CadBomRow,
   column: CadBomColumn,
@@ -236,9 +291,9 @@ export function isCadBomCellMissing(
   return textOf(cadBomColumnValue(row, column)) === null
 }
 
-/** Cell text: the value verbatim, or the em dash where it is absent. */
+/** Cell text: the formatted value, or the missing marker. */
 export function cadBomCellText(row: CadBomRow, column: CadBomColumn): string {
-  return textOf(cadBomColumnValue(row, column)) ?? MISSING_CELL
+  return formatCadBomCellValue(cadBomColumnValue(row, column))
 }
 
 /** Comparison text; a missing value sorts as the empty string. */
@@ -265,29 +320,10 @@ function compareValues(a: unknown, b: unknown): number {
   return collator.compare(at, bt)
 }
 
-/** `Line` order: numeric-aware, falling back to a string comparison. */
+/**
+ * `Line` order: numeric-aware, falling back to a string comparison. The table
+ * starts from this order; DataGrid's own sorting state takes over from there.
+ */
 export function compareCadBomLines(a: CadBomRow, b: CadBomRow): number {
   return compareValues(a.line, b.line)
-}
-
-/**
- * The rows as the table renders them. Without an explicit sort that is
- * `Line` order; a sort whose column no longer exists (the menu can hide it,
- * but never remove it) also falls back to `Line`. The input is not mutated.
- */
-export function sortCadBomRows(
-  rows: Array<CadBomRow>,
-  columns: Array<CadBomColumn>,
-  sort: CadBomSort | null,
-): Array<CadBomRow> {
-  const ordered = [...rows]
-  const column =
-    sort === null ? undefined : columns.find((col) => col.id === sort.id)
-  if (!sort || !column) return ordered.sort(compareCadBomLines)
-  const direction = sort.direction === 'asc' ? 1 : -1
-  return ordered.sort(
-    (a, b) =>
-      direction *
-      compareValues(cadBomColumnValue(a, column), cadBomColumnValue(b, column)),
-  )
 }

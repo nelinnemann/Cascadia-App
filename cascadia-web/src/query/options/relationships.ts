@@ -158,8 +158,6 @@ interface BomRelationship {
   findNumber: number | null
   option?: OptionCondition | null
   targetMakeCode?: string | null
-  /** The edge's caller metadata, e.g. the connector's `ProfileLength`. */
-  metadata?: Record<string, unknown> | null
   targetItem: BomItem
 }
 
@@ -241,7 +239,6 @@ export function itemBomTreeQuery(
           relationshipId: rel.id,
           option: rel.option ?? null,
           targetMakeCode: rel.targetMakeCode ?? null,
-          metadata: rel.metadata ?? null,
         }
       }),
     )
