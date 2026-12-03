@@ -339,10 +339,10 @@ Each job's payload names the formats to store in `outputFormats` (`glb`,
 `CAD_DEFAULT_OUTPUT_FORMATS` setting — the converter reads no such variable; see
 [CAD Conversion Output](../orchestration/configuration.md#cad-conversion-output).
 A payload without it (queued before the field existed, or submitted by a
-module that does not set it) stores both. When none of the
-requested formats can be stored — GLB asked of an IGES file, or a STEP whose GLB
-step failed — the converter stores the STL instead, logs why, and sets
-`stlFallback: true` in the job result.
+module that does not set it) is read by the Node.js handler as GLB only. When
+none of the requested formats can be stored — GLB asked of an IGES file, or a
+STEP whose GLB step failed — the converter stores the STL instead, logs why,
+and sets `stlFallback: true` in the job result.
 
 ## Health Check
 

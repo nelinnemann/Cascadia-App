@@ -56,6 +56,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '@cascadia/api/db'
 import { takeFirst } from '@cascadia/api/db/take-first'
 import { vaultFiles } from '@cascadia/api/db/schema/vault'
+import { wantsStlOutput } from './conversion-formats'
 import {
   cadConversionLimitsFromEnv,
   checkCadConversion,
@@ -671,6 +672,13 @@ export const cadConversionHandler: JobHandler<
   ): Promise<CadConversionResult> {
     const startedAt = Date.now()
 
+    // Which derivative formats this job stores. The API always names them
+    // (`outputFormats`, resolved from `CAD_DEFAULT_OUTPUT_FORMATS` or the
+    // request body); a payload queued before that field existed is read as
+    // GLB only, the default since STL became opt-in. STL costs a second full
+    // OCCT tessellation pass and its own vault row.
+    const wantsStl = wantsStlOutput(payload.outputFormats)
+
     const [{ FileService }, { StorageFactory }] = await Promise.all([
       import('@cascadia/api/vault/services/FileService'),
       import('@cascadia/api/vault/storage/storage-factory'),
@@ -804,8 +812,12 @@ export const cadConversionHandler: JobHandler<
 
           const glbFileName = `${source.fileName}.glb`
           const glbPath = path.join(temporaryDir, glbFileName)
-          const stlFileName = `${source.fileName}.stl`
-          const stlPath = path.join(temporaryDir, stlFileName)
+          // Null tells the child not to run the OCCT STL export at all; the
+          // child already guards on `job.stlPath` (occt-convert-child.js:123).
+          const stlFileName = wantsStl ? `${source.fileName}.stl` : null
+          const stlPath = stlFileName
+            ? path.join(temporaryDir, stlFileName)
+            : null
           const thumbnailPath = path.join(temporaryDir, 'thumbnail.png')
 
           const { reply, childPid, peakRssBytes } = await runConverterInChild({
@@ -944,9 +956,10 @@ export const cadConversionHandler: JobHandler<
           })
 
           // STL goes through the same vault convention the Python worker used,
-          // and is what `outputFileIds` carries for contract parity.
+          // and is what `outputFileIds` carries for contract parity. Only when
+          // the payload asked for it (`wantsStl` above).
           const stlFileIds: Array<string> = []
-          if (reply.withStl) {
+          if (reply.withStl && stlPath && stlFileName) {
             const stl = await fs.readFile(stlPath)
             const stlTriangles = readBinaryStlTriangleCount(stl)
             const stlStored = await storeGeneratedFile({

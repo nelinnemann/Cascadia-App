@@ -511,7 +511,7 @@ Each vault file record includes:
 
 CAD operations use these job types registered in the background job system:
 
-**`conversion.cad.step-to-stl`**: Converts existing STEP/IGES files to STL + GLB.
+**`conversion.cad.step-to-stl`**: Converts existing STEP/IGES files to GLB, and to STL when the request asks for it.
 
 - Routing key: `jobs.conversion.cad`
 - Timeout: 10 minutes
