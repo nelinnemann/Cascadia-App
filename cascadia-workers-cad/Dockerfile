@@ -31,7 +31,7 @@ RUN mkdir -p /licenses && \
      find . -path '*/info/licenses/*' -type f -exec cp --parents {} /licenses/ \;) || true
 
 # Stage 2: Slim runtime image
-FROM docker.io/library/debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
+FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 
 # Install runtime dependencies for OpenCASCADE + Xvfb for offscreen rendering
 RUN apt-get update && \
@@ -56,7 +56,11 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
 # Create non-root user and Xvfb socket directory
-RUN groupadd -r cadworker && useradd -r -g cadworker -m cadworker && \
+# Every worker that writes to the shared vault runs as uid 999. A worker
+# creates directories there that the next one writes into (a session's staging
+# folder is created by whichever stage runs first), so the uid is pinned
+# rather than left to whatever `useradd -r` hands out in each base image.
+RUN groupadd -r cadworker && useradd -r -u 999 -g cadworker -m cadworker && \
     mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 
 # Create app directory and vault mount point
