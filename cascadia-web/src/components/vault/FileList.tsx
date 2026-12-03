@@ -76,7 +76,8 @@ const extensionOrderRank = (file: FileRecord): number => {
   const name = file.originalFileName.toLowerCase()
   const ext = name.split('.').pop() ?? ''
   if (ext === 'dwg' || ext === 'dxf') return 0
-  if (ext === 'step' || ext === 'stp' || ext === 'iges' || ext === 'igs') return 1
+  if (ext === 'step' || ext === 'stp' || ext === 'iges' || ext === 'igs')
+    return 1
   if (ext === 'pdf') return 2
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return 3
   return 4
@@ -400,8 +401,14 @@ export function FileList({
   const getCategoryBadge = (file: FileRecord) => {
     const extension = file.originalFileName.toLowerCase().split('.').pop() ?? ''
     const isStep = ['step', 'stp', 'iges', 'igs'].includes(extension)
-    const is2dDrawing = ['pdf', 'idw', 'slddrw', 'dft', 'drw',
-      'catdrawing'].includes(extension)
+    const is2dDrawing = [
+      'pdf',
+      'idw',
+      'slddrw',
+      'dft',
+      'drw',
+      'catdrawing',
+    ].includes(extension)
 
     let label: string | null = null
     let variant: 'default' | 'secondary' | 'outline' | 'success' = 'secondary'
