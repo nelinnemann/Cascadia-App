@@ -1,54 +1,13 @@
-# Cascadia PLM — Unraid deployment with the virtual BOM (CAD_BOM) web feature.
+# Cascadia PLM — Unraid single-server stack (minimal).
 #
-# Same services as the maintained single-server stack, with one difference:
-# the `app` image is built from THIS branch (upstream main + the CAD_BOM web
-# feature), because the published ghcr.io image does not carry that feature.
-# The jobs worker and optional Python converter still use the published images;
-# the virtual BOM change is web-only.
+# Only the services this deployment actually runs are defined. The upstream
+# single-server compose also carries the design-engine/Python/pgAdmin/demo
+# profiles; keeping them here made `docker compose pull` download images for
+# profiles that are switched off, including a second copy of the app image.
 #
-# First deploy builds the app image on the Unraid host (several minutes, needs
-# roughly 4 GB of memory headroom). Later deploys reuse Docker's build cache.
-# Cascadia PLM — one machine, published images.
-#
-# One file for every single-host install. What runs is chosen by profile, and
-# what the application offers by CASCADIA_DISABLED_MODULES; both are lines in
-# `.env`, which `npm run deploy:install` writes for you (or copy `.env.example`
-# from this directory and edit it).
-#
-#   Always           app
-#   postgres         the bundled database      (leave out for a managed one)
-#   jobs             RabbitMQ + the jobs worker (background work of any kind)
-#   cad-python       the Python CAD converter   (CAD_CONVERTER=python | multi)
-#   design-engine    CAD generator, FreeCAD, KiCad, firmware, simulation
-#   tools            pgAdmin
-#   demo-data        unpacks the demo datasets for the `seed` service
-#
-#   docker compose up -d                 # start what COMPOSE_PROFILES names
-#   docker compose run --rm seed         # first admin + what CASCADIA_SEED names
-#
-# Three choices, and they are independent:
-#
-#   Features    CASCADIA_DISABLED_MODULES   manufacturing, requirements,
-#                                           system-architecture, design-engine
-#   Containers  COMPOSE_PROFILES            the list above
-#   Data        CASCADIA_SEED               admin, catalog, tools, demo, demo:<set>
-#
-# The rules that tie them together — enforced by the installer, and by the
-# server where it can be:
-#
-#   * `system-architecture` needs `requirements`: switching the second off
-#     means switching the first off too, or the app refuses to start.
-#   * The app and the jobs worker read the same CASCADIA_DISABLED_MODULES. A
-#     name neither knows stops both.
-#   * The design engine needs the `design-engine` and `jobs` profiles and an AI
-#     provider key (set in the app under Administration). Without the workers,
-#     switch it off — its screens would queue work nobody consumes.
-#   * CAD conversion needs `jobs`. Exactly one converter consumes a conversion
-#     job; CAD_CONVERTER says which, and the `cad-python` profile is on only
-#     for `python` and `multi`.
-#
-# Every service lists its environment explicitly: a variable this file does
-# not name never reaches a container, whatever `.env` says.
+# Required images: postgres, rabbitmq, the upstream jobs worker (OCCT WASM
+# converter included) and caddy for the optional https profile. The app is
+# built locally from this fork because of the CAD_BOM virtual-BOM change.
 
 name: cascadia
 
@@ -58,8 +17,7 @@ x-database: &database
   # network and does not advertise TLS; `require` for a managed one.
   DATABASE_SSL: ${DATABASE_SSL:-disable}
 
-x-features:
-  &features # Which optional features are off. Identical on the app and the jobs worker.
+x-features: &features
   CASCADIA_DISABLED_MODULES: ${CASCADIA_DISABLED_MODULES:-}
 
 x-vault: &vault
@@ -78,34 +36,11 @@ x-events: &events
   EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-90}
   WEBHOOK_PUMP_INTERVAL_MS: ${WEBHOOK_PUMP_INTERVAL_MS:-5000}
   WEBHOOK_DELIVERY_RETENTION_DAYS: ${WEBHOOK_DELIVERY_RETENTION_DAYS:-30}
-  # AES-256-GCM key (64 hex chars). Encrypts admin-entered provider keys at
-  # rest and signs webhook deliveries, so it must reach the worker too.
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
-
-# The Python workers: the same three connections, and the vault at /vault.
-x-python-worker: &python-worker
-  restart: unless-stopped
-  depends_on:
-    postgres:
-      condition: service_healthy
-      required: false
-    rabbitmq:
-      condition: service_healthy
-  volumes:
-    - app_vault:/vault
-  networks:
-    - cascadia
-
-x-python-worker-env: &python-worker-env
-  DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required — see .env.example}
-  RABBITMQ_URL: ${RABBITMQ_URL:-}
-  VAULT_ROOT: /vault
-  WORKER_CONCURRENCY: ${PYTHON_WORKER_CONCURRENCY:-2}
 
 services:
   # ---------------------------------------------------------------------------
-  # Database — profile `postgres`. Leave the profile out for a managed
-  # database and point DATABASE_URL at it.
+  # Database — profile `postgres`. Leave the profile out for a managed database.
   # ---------------------------------------------------------------------------
   postgres:
     image: docker.io/library/postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
@@ -114,14 +49,9 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-cascadia}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      # No default, deliberately, and not `:?` either: compose interpolates
-      # this line even when the profile is off, and an install on a managed
-      # database has no such password to give. The image refuses to initialise
-      # with an empty one, which is the guard.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
-      # Loopback only: containers reach postgres over the private network.
       - '${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -139,12 +69,9 @@ services:
       - cascadia
 
   # ---------------------------------------------------------------------------
-  # The application: web UI, API and the file vault.
+  # The application: web UI, API, file vault and migrations.
   # ---------------------------------------------------------------------------
   app:
-    # Built from this branch so the CAD_BOM / virtual BOM web feature is
-    # present. `pull_policy: build` makes Compose build it instead of trying to
-    # pull a nonexistent registry tag.
     image: cascadia-app:virtual-bom
     build:
       context: ${CASCADIA_SOURCE:-../..}
@@ -163,28 +90,16 @@ services:
       <<: [*database, *features, *vault, *events]
       NODE_ENV: production
       BASE_URL: ${BASE_URL:-http://localhost:3000}
-      # Reverse proxies in front of the app (0 = none). Behind one that
-      # terminates TLS it must be set, or every browser write is refused as
-      # cross-origin. See docs/orchestration/configuration.md.
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
-      # Leave unset unless the app is served over plain HTTP on a host other
-      # than localhost: there, set it to false, or the browser discards the
-      # session cookie and every sign-in loops back to the login page.
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       FILE_STORAGE_PATH: /app/storage/files
-      # The same value the jobs worker is given. With `off` the app answers
-      # 503 to a conversion request instead of queueing one nobody consumes.
       CAD_CONVERTER: ${CAD_CONVERTER:-node}
-      # Empty without the `jobs` profile: the app then answers 503 to anything
-      # that needs the queue, rather than queueing work nobody consumes.
       RABBITMQ_URL: ${RABBITMQ_URL:-}
     ports:
       - '${APP_BIND:-0.0.0.0}:${APP_PORT:-3000}:3000'
     volumes:
       - app_storage:/app/storage
       - app_vault:/app/vault
-    # First boot applies the committed migrations before the server starts, so
-    # allow for it.
     healthcheck:
       test:
         - CMD
@@ -197,19 +112,14 @@ services:
       start_period: 120s
     networks:
       - cascadia
-    # Committed migrations, never `push`. boot-migrate.ts refuses a populated
-    # database that has no migration journal and names the command that fixes
-    # it — see docs/deployment/upgrading.md. A no-op once the journal is
-    # current, so a restart is free.
     command: sh -c "node scripts/app-tsx.mjs scripts/boot-migrate.ts && npm run serve"
 
   # ---------------------------------------------------------------------------
   # HTTPS front door — profile `https`.
   #
-  # Caddy's local CA signs a certificate for the LAN IP address in Caddyfile;
-  # install its root certificate on clients (README) and the app is served as
-  # a trusted HTTPS origin. The app is proxied over the compose network, so no
-  # host port has to be published for clients.
+  # Caddy's local CA signs a certificate for CADDY_HOSTNAME, which must resolve
+  # to this host. A bare IP does not work: browsers send no SNI for an IP and
+  # Caddy then has no certificate it can select.
   # ---------------------------------------------------------------------------
   caddy:
     image: docker.io/library/caddy:2-alpine
@@ -219,15 +129,10 @@ services:
       app:
         condition: service_healthy
     environment:
-      # The DNS name clients use (must resolve to this host and match
-      # BASE_URL). A bare IP is not usable: browsers do not send SNI for an IP,
-      # so Caddy cannot select a certificate and the TLS handshake aborts.
       CADDY_HOSTNAME: ${CADDY_HOSTNAME:-192.168.1.222}
     ports:
       - '${CADDY_HTTPS_PORT:-8443}:8443'
     volumes:
-      # Persist Caddy's CA and leaf certificates. The root client certificate
-      # lands at <dir>/caddy/pki/authorities/local/root.crt.
       - ${CADDY_DATA_DIR:-/mnt/user/appdata/cascadia/caddy}:/data
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     networks:
@@ -244,7 +149,6 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-cascadia}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-}
     ports:
-      # Loopback only; do not expose the management UI publicly (SECURITY.md).
       - '${RABBITMQ_BIND:-127.0.0.1}:${RABBITMQ_PORT:-5672}:5672'
       - '${RABBITMQ_BIND:-127.0.0.1}:${RABBITMQ_MGMT_PORT:-15672}:15672'
     volumes:
@@ -259,15 +163,15 @@ services:
       - cascadia
 
   jobs-worker:
+    # Upstream image: includes the merged OCCT 8.0.2 WASM converter. The
+    # virtual-BOM change is web-only, so this worker is intentionally not
+    # rebuilt from the fork.
     image: ghcr.io/cascadia-plm/cascadia-jobs-worker:${CASCADIA_VERSION:-latest}
     profiles: [jobs]
     restart: unless-stopped
     depends_on:
-      # The worker queries item_type_configs and other tables at startup. Before
-      # migrations ran it crash-looped (the image's healthcheck reports that as
-      # unhealthy), and a health-gated deploy — Compose Manager Plus's "Wait for
-      # Healthy" — treats that as a failed stack. Wait for the app, which applies
-      # the migrations before it becomes healthy.
+      # The worker queries item_type_configs at startup; wait for the app,
+      # which applies the migrations before it becomes healthy.
       app:
         condition: service_healthy
       postgres:
@@ -282,18 +186,7 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-5}
       JOB_TYPES: ${JOB_TYPES:-*}
       JOB_TIMEOUT: ${JOB_TIMEOUT:-300000}
-      # Which converter turns STEP/IGES into GLB:
-      #   node    in this worker (OCCT WebAssembly)
-      #   python  the `cad-converter` service below
-      #   multi   this worker first, the Python one for what it refuses
-      #   off     nothing converts
-      # The app and the Python converter are given the same value. See
-      # docs/deployment/cad-converter.md.
       CAD_CONVERTER: ${CAD_CONVERTER:-node}
-      # Conversion limits. Passed through empty unless set in .env, so the
-      # defaults stay in one place (docs/deployment/cad-converter.md#limits).
-      # A conversion takes one to three gigabytes while it runs: give this
-      # container at least 4 GB of headroom if it has a memory limit.
       OCCT_CONVERT_TIMEOUT_MS: ${OCCT_CONVERT_TIMEOUT_MS:-}
       OCCT_MAX_RSS_MB: ${OCCT_MAX_RSS_MB:-}
       CAD_CONVERT_MAX_STEP_MB: ${CAD_CONVERT_MAX_STEP_MB:-}
@@ -301,152 +194,7 @@ services:
       CAD_CONVERT_MEMORY_SAFETY_MB: ${CAD_CONVERT_MEMORY_SAFETY_MB:-}
       CAD_CONVERT_MIN_AVAILABLE_MB: ${CAD_CONVERT_MIN_AVAILABLE_MB:-}
     volumes:
-      # The vault the app writes uploads into and serves models from.
       - app_vault:/app/vault
-    networks:
-      - cascadia
-
-  # ---------------------------------------------------------------------------
-  # Python CAD converter — profile `cad-python`. Only for CAD_CONVERTER=python
-  # or multi. It reads the setting itself: `python` consumes every conversion
-  # job, `multi` only those the jobs worker hands over, and under any other
-  # value it consumes nothing.
-  # ---------------------------------------------------------------------------
-  cad-converter:
-    <<: *python-worker
-    image: ghcr.io/cascadia-plm/cascadia-cad-converter:${CASCADIA_VERSION:-latest}
-    profiles: [cad-python]
-    environment:
-      <<: *python-worker-env
-      CAD_CONVERTER: ${CAD_CONVERTER:-node}
-      HEALTH_PORT: 3003
-
-  # ---------------------------------------------------------------------------
-  # Design engine workers — profile `design-engine`.
-  #
-  # No published images yet, so these build from a checkout: set
-  # CASCADIA_SOURCE to the repository root (the default suits this file where
-  # it lives in the repository). The images are large and the first build is
-  # slow; switch the design engine off instead if you do not need it.
-  # ---------------------------------------------------------------------------
-  cad-generator:
-    <<: *python-worker
-    image: cascadia-cad-generator:${CASCADIA_VERSION:-latest}
-    build:
-      context: ${CASCADIA_SOURCE:-../..}
-      dockerfile: cascadia-workers-cad-generator/Dockerfile
-    profiles: [design-engine]
-    environment:
-      <<: *python-worker-env
-      HEALTH_PORT: 3004
-
-  freecad-runner:
-    <<: *python-worker
-    image: cascadia-freecad-runner:${CASCADIA_VERSION:-latest}
-    build:
-      context: ${CASCADIA_SOURCE:-../..}
-      dockerfile: cascadia-workers-freecad-runner/Dockerfile
-    profiles: [design-engine]
-    environment:
-      <<: *python-worker-env
-      HEALTH_PORT: 3005
-
-  firmware-worker:
-    <<: *python-worker
-    image: cascadia-firmware-worker:${CASCADIA_VERSION:-latest}
-    build:
-      context: ${CASCADIA_SOURCE:-../..}
-      dockerfile: cascadia-workers-firmware/Dockerfile
-    profiles: [design-engine]
-    environment:
-      <<: *python-worker-env
-      HEALTH_PORT: 3006
-
-  kicad-worker:
-    <<: *python-worker
-    image: cascadia-kicad-worker:${CASCADIA_VERSION:-latest}
-    build:
-      context: ${CASCADIA_SOURCE:-../..}
-      dockerfile: cascadia-workers-kicad/Dockerfile
-    profiles: [design-engine]
-    environment:
-      <<: *python-worker-env
-      HEALTH_PORT: 3007
-
-  sim-worker:
-    <<: *python-worker
-    image: cascadia-sim-worker:${CASCADIA_VERSION:-latest}
-    build:
-      context: ${CASCADIA_SOURCE:-../..}
-      dockerfile: cascadia-workers-sim/Dockerfile
-    profiles: [design-engine]
-    environment:
-      <<: *python-worker-env
-      HEALTH_PORT: 3008
-
-  # ---------------------------------------------------------------------------
-  # Data. `docker compose run --rm seed` — never started by `up`.
-  #
-  # Creates the first administrator and loads what CASCADIA_SEED names:
-  #   admin              the administrator, roles, a program, the standard library
-  #   catalog            generic fasteners and raw stock
-  #   tools              the Manufacturing tool library
-  #   demo               all three demo datasets (needs the `demo-data` profile)
-  #   demo:robot-arm | demo:freecad | demo:standard-library   one of them
-  # Every step is idempotent, so running it again is safe.
-  # ---------------------------------------------------------------------------
-  seed:
-    image: ghcr.io/cascadia-plm/cascadia-app:${CASCADIA_VERSION:-latest}
-    profiles: [seed]
-    restart: 'no'
-    depends_on:
-      # Healthy means migrated: the app applies the migrations before it serves.
-      app:
-        condition: service_healthy
-      demo-data:
-        condition: service_completed_successfully
-        required: false
-    environment:
-      <<: [*database, *features, *vault]
-      NODE_ENV: production
-      FILE_STORAGE_PATH: /app/storage/files
-      CASCADIA_SEED: ${CASCADIA_SEED:-admin}
-      DEMO_DATA_DIR: /app/demo-data
-    volumes:
-      - app_storage:/app/storage
-      - app_vault:/app/vault
-      - demo_data:/app/demo-data:ro
-    networks:
-      - cascadia
-    command: node scripts/seed-datasets.mjs
-
-  # Copies the demo datasets out of their image into a volume the seed reads.
-  demo-data:
-    image: ghcr.io/cascadia-plm/cascadia-demo-data:${DEMO_DATA_VERSION:-latest}
-    profiles: [demo-data]
-    restart: 'no'
-    volumes:
-      - demo_data:/out
-    command: sh -c "cp -r /demo-data/. /out/ && echo 'demo data loaded'"
-    networks:
-      - cascadia
-
-  # ---------------------------------------------------------------------------
-  # pgAdmin — profile `tools`.
-  # ---------------------------------------------------------------------------
-  pgadmin:
-    image: docker.io/dpage/pgadmin4:latest@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
-    profiles: [tools]
-    restart: unless-stopped
-    environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@cascadia.local}
-      # No default: pgAdmin refuses to start without one.
-      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-}
-      PGADMIN_LISTEN_PORT: 80
-    ports:
-      - '${PGADMIN_BIND:-127.0.0.1}:${PGADMIN_PORT:-5050}:80'
-    volumes:
-      - pgadmin_data:/var/lib/pgadmin
     networks:
       - cascadia
 
@@ -455,8 +203,6 @@ volumes:
   rabbitmq_data:
   app_storage:
   app_vault:
-  demo_data:
-  pgadmin_data:
 
 networks:
   cascadia:

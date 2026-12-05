@@ -62,6 +62,22 @@ The app is built from `cascadia-app/Dockerfile` (`target: production`) with the
 repository root as the build context. `pull_policy: build` keeps Compose from
 trying to pull the local tag.
 
+## Only five services, four images
+
+This compose file is deliberately minimal. The upstream single-server file also
+defines the design-engine, Python converter, pgAdmin, demo-data and seed
+services; keeping them here made Compose Manager Plus's `docker compose pull`
+download every one of those images even while their profiles were off
+(including a second copy of the app image). The stack now defines only:
+
+`postgres`, `rabbitmq`, `app`, `jobs-worker`, `caddy`
+
+so a deploy pulls just Postgres, RabbitMQ, the upstream jobs worker and Caddy;
+the app is built locally. The jobs worker is still the upstream image with the
+merged OCCT WASM converter. There is no seed service: seed once with
+`docker exec cascadia-app-1 node scripts/seed-datasets.mjs admin`. Add pgAdmin
+or demo data later only if you actually need them.
+
 ## Optional: HTTPS with Caddy's internal CA
 
 The stack has an optional `https` profile. It runs Caddy on port `8443` with a
@@ -78,7 +94,8 @@ pointing at `192.168.1.222`.
 1. Add `https` to the profiles and point the app at it:
 
    ```bash
-   BASE_URL=https://tower.local:8443\n   CADDY_HOSTNAME=tower.local
+   BASE_URL=https://tower.local:8443
+   CADDY_HOSTNAME=tower.local
    COOKIE_SECURE=true
    TRUSTED_PROXY_COUNT=1
    COMPOSE_PROFILES=postgres,jobs,https
@@ -97,11 +114,11 @@ pointing at `192.168.1.222`.
    -CertStoreLocation Cert:\LocalMachine\Root`; macOS: Keychain Access →
    System → Always Trust; iOS: install profile then Certificate Trust
    Settings; Firefox: Settings → Certificates → Authorities → Import).
-4. Open `https://192.168.1.222:8443` — the certificate is now trusted and
+4. Open `https://tower.local:8443` — the certificate is now trusted and
    sign-in works.
 
-If the Unraid IP changes, update the site address in `deploy/unraid/Caddyfile`
-and redeploy; the CA (and its root) persists in the `CADDY_DATA_DIR` mount. Set
+If the Unraid IP/name changes, update `CADDY_HOSTNAME` and `BASE_URL` and
+redeploy; the CA (and its root) persists in the `CADDY_DATA_DIR` mount. Set
 `CADDY_HTTPS_PORT` / `CADDY_DATA_DIR` in `.env` to override the defaults.
 
 ## Updating the deployment
