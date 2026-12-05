@@ -17,6 +17,24 @@ WebAssembly converter; nothing about the WASM build is rebuilt or replaced. The
 only application-code difference from upstream is the virtual BOM (the
 `deploy/` folder is deployment infrastructure, not product code).
 
+## Generate the `.env` (one line)
+
+The generator is in this folder, so a fresh install needs no pasted block:
+
+```bash
+# from the deployment branch checkout
+./deploy/unraid/setup.sh --host <unraid-ip>
+
+# or directly from the repository, without a checkout:
+curl -fsSL https://raw.githubusercontent.com/nelinnemann/Cascadia-App/main/deploy/unraid/setup.sh \
+  | bash -s -- --host <unraid-ip>
+```
+
+It writes `/mnt/user/appdata/cascadia/.env`, copies it into the Compose
+Manager stack folder (auto-detected under
+`/boot/config/plugins/compose.manager/projects/cascadia`), and keeps both at
+mode `0600`. Existing files are preserved; pass `--force` to regenerate.
+
 ## Deploying it with Compose Manager Plus
 
 Use a **Git-backed stack** (not the published upstream images):
