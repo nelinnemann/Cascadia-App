@@ -1,9 +1,10 @@
 # Cascadia PLM — HTTPS front door with Caddy's internal CA.
 #
-# The site address is the LAN IP clients will use. Caddy issues a certificate
-# for it from its own local CA; install the root certificate on each client
-# once (see README) and the browser sees a normal trusted HTTPS origin, which
-# is what makes secure-context APIs such as crypto.randomUUID() available.
+# The site address is the LAN host name clients will use. Caddy issues a
+# certificate for it from its own local CA. The connector can fetch the root
+# from /ca.crt and ask the engineer to approve it once; the browser then sees a
+# normal trusted HTTPS origin, which is what makes secure-context APIs such as
+# crypto.randomUUID() available.
 #
 # This file is mounted into the `caddy` service of docker-compose.yml. It
 # serves the app container directly on the compose network (app:3000), so the
@@ -16,8 +17,22 @@ https://{$CADDY_HOSTNAME:192.168.1.222}:8443 {
 	tls internal
 	encode zstd gzip
 
-	reverse_proxy app:3000 {
-		# Server-sent events (design engine live stream); harmless otherwise.
-		flush_interval -1
+	# Public root certificate for first-time trust bootstrapping. Clients can
+	# fetch this over an unverified connection; the connector verifies that it
+	# actually signs the certificate the server presents before offering it to
+	# the user, so serving it here does not create a trust shortcut.
+	handle /ca.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/x-pem-file
+		header Cache-Control no-store
+		file_server
+	}
+
+	handle {
+		reverse_proxy app:3000 {
+			# Server-sent events (design engine live stream); harmless otherwise.
+			flush_interval -1
+		}
 	}
 }

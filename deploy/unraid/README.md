@@ -91,6 +91,13 @@ address, so Caddy cannot select a certificate and the TLS handshake ends with
 Unraid hostname (`tower.local` when mDNS works) or a router/DuckDNS record
 pointing at `192.168.1.222`.
 
+**No per-machine certificate chore:** the connector 1.2.0+ detects an untrusted
+private CA, fetches the root from `https://<name>:8443/ca.crt`, verifies that it
+actually signs the server certificate, shows its subject and SHA-256 fingerprint,
+and installs it for the current Windows user only after the engineer approves.
+Chrome/Edge use the same Windows trust store, so the browser is covered too.
+Firefox keeps its own store and may still need a one-time import.
+
 1. Add `https` to the profiles and point the app at it:
 
    ```bash
@@ -102,20 +109,25 @@ pointing at `192.168.1.222`.
    ```
 
 2. **Pull and Redeploy**, select `postgres`, `jobs`, `https`.
-3. Install Caddy's root certificate on each client that will use the web UI:
+3. Trust the server once per Windows account. In BricsCAD: **Settings** →
+   **Connection** → enter `https://tower.local:8443`, then **Test connection**
+   (or **Sign in and create key**). The connector downloads the root from
+   `/ca.crt`, shows the certificate, and installs it after you approve. No
+   administrator rights and no reboot are needed.
+4. Open `https://tower.local:8443` — the certificate is now trusted and
+   sign-in works.
+
+   Manual root path (only needed for non-BricsCAD clients or Firefox):
 
    ```bash
-   # on Unraid, after caddy has started:
+   # on Unraid
    cat /mnt/user/appdata/cascadia/caddy/caddy/pki/authorities/local/root.crt
    ```
 
-   Copy that PEM to the client and add it to the trusted root store
-   (Windows: `certlm.msc` / PowerShell `Import-Certificate -FilePath root.crt
-   -CertStoreLocation Cert:\LocalMachine\Root`; macOS: Keychain Access →
-   System → Always Trust; iOS: install profile then Certificate Trust
-   Settings; Firefox: Settings → Certificates → Authorities → Import).
-4. Open `https://tower.local:8443` — the certificate is now trusted and
-   sign-in works.
+   The root subject/issuer is `CN=Caddy Local Authority - 2026 ECC Root`
+   (self-signed, ~10 years). Do **not** import the files under
+   `.../certificates/local/<host>/` — those are rotating leaf certificates and
+   importing one as a root produces `PartialChain`/untrusted-root errors.
 
 If the Unraid IP/name changes, update `CADDY_HOSTNAME` and `BASE_URL` and
 redeploy; the CA (and its root) persists in the `CADDY_DATA_DIR` mount. Set
