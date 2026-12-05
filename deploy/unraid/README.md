@@ -1,0 +1,67 @@
+# Unraid deployment: upstream main + virtual BOM (`CAD_BOM`)
+
+This branch exists to run **one web-only feature that is not upstream yet**:
+
+- `cascadia-commons/src/connectors/cad-bom.ts` — the `CAD_BOM` attribute contract
+  (rows of local CAD parts, written by the BricsCAD connector as JSON in the
+  item's `attributes` map),
+- the part page's **BOM Structure** tab rendering **Linked Parts** (normal BOM
+  edges) and **CAD-only Parts** (`CAD_BOM` rows),
+- documentation under `docs/connectors/cad-bom.md`.
+
+It is the fork's `main`: `upstream/main` merged with `feat/cad-bom-contract`, so
+the feature is part of the version this deployment runs. The change is
+**web-only**, so only the **app** image is built from this branch. The jobs
+worker is the published **upstream** image, including the upstream OCCT
+WebAssembly converter; nothing about the WASM build is rebuilt or replaced. The
+only application-code difference from upstream is the virtual BOM (the
+`deploy/` folder is deployment infrastructure, not product code).
+
+## Deploying it with Compose Manager Plus
+
+Use a **Git-backed stack** (not the published upstream images):
+
+| Setting | Value |
+| --- | --- |
+| Stack name | `cascadia` |
+| Repository | `https://github.com/nelinnemann/Cascadia-App.git` |
+| Branch | `main` |
+| Compose file path | `deploy/unraid/docker-compose.yml` |
+| Environment file | `/mnt/user/appdata/cascadia/.env` |
+| Profiles | `postgres`, `jobs` |
+
+1. Generate the `.env` with the Unraid bundle's `setup.sh --no-start` (or copy
+   `deploy/unraid/.env.example` and fill it in) and point the stack's
+   environment file at it.
+2. **Pull and Redeploy**. The first deploy **builds the app image on the Unraid
+   host** from this branch (`cascadia-app:virtual-bom`). Expect several minutes
+   and roughly 4 GB of memory headroom; later deploys reuse Docker's build
+   cache. The jobs worker is pulled from `ghcr.io`.
+3. When the app is healthy, seed once:
+   `docker exec cascadia-app-1 node scripts/seed-datasets.mjs admin`.
+
+The app is built from `cascadia-app/Dockerfile` (`target: production`) with the
+repository root as the build context. `pull_policy: build` keeps Compose from
+trying to pull the local tag.
+
+## Updating the deployment
+
+- **Images only:** *Update Stack* pulls a newer jobs worker; the app image is
+  local, so it is not changed by that.
+- **Feature/config changes:** merge new commits (for example a newer
+  `upstream/main`, or fixes to `feat/cad-bom-contract`) into this branch, push,
+  then *Pull and Redeploy* in Compose Manager Plus. The app image is rebuilt.
+- Keep this branch a **deployment branch**: it is the only place the Unraid
+  compose file lives, so a merge conflict here is about the compose file, not
+  the feature.
+
+## Why not just point at upstream?
+
+A Git stack only takes the **compose file** from the repository. The containers
+still come from `ghcr.io/cascadia-plm/...`, which is upstream `main` and does
+not contain the `CAD_BOM` web UI/parser. That is why this branch builds the app
+locally.
+
+If you later publish this app image to a registry (for example GHCR from a
+fork workflow), replace the `app` service's `build:`/`pull_policy` with that
+image reference and the stack can pull instead of build.
