@@ -50,7 +50,7 @@ secure context.
 - BricsCAD **V27**. The connector panel works on the BricsCAD editions that load .NET add-ins;
   the native **BOM Manager** action requires a **Mechanical or Ultimate** licence.
 - **.NET 8 Desktop Runtime** (`Microsoft.WindowsDesktop.App` 8.x).
-- Connector installer `CascadiaPdmConnectorSetup.exe` (1.3.0 or newer).
+- Connector installer `CascadiaPdmConnectorSetup.exe` (1.3.1 or newer).
 
 ---
 
@@ -127,7 +127,7 @@ Caddy serves its root certificate at:
 https://tower.local:8443/ca.crt
 ```
 
-The connector 1.3.0+ fetches this root, verifies it signs the presented server certificate, shows
+The connector 1.3.1+ fetches this root, verifies it signs the presented server certificate, shows
 the fingerprint and installs it for the current Windows user after approval. Chrome/Edge use the
 same Windows trust store. Firefox has its own store and may need a one-time manual import.
 
@@ -372,7 +372,7 @@ Keep the Caddy CA data: replacing it forces every client to trust a new root.
 | Symptom | Check |
 |---|---|
 | Browser login loops | `BASE_URL`, `COOKIE_SECURE=true`, `TRUSTED_PROXY_COUNT=1`, `BASE_URL` must equal the URL in the browser |
-| HTTPS warning / connector cannot trust | stack must be on `e0ac475+`; `https://host:8443/ca.crt` must return PEM; connector 1.3.0+ |
+| HTTPS warning / connector cannot trust | stack must be on `e0ac475+`; `https://host:8443/ca.crt` must return PEM; connector 1.3.1+ |
 | Connector tree empty, web shows designs | API-key user lacks program membership; add to program, mint a **new** key |
 | “no Templates design found” | global Library design with code `TEMPLATES` and **No Program**, containing items with `.dwg` |
 | Template item not listed | item has no `.dwg` file, or the file is not a model/attachment the connector can resolve |
