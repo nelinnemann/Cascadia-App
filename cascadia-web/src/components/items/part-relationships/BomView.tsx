@@ -265,13 +265,14 @@ export function BomView({
                   : 'Showing local CAD parts only'}
               </p>
               <div className="flex items-center gap-2">
-                {bomNodes.length > 0 && (
+                {(bomNodes.length > 0 || cadBomRows.length > 0) && (
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() =>
                       exportBomTreeToCsv(bomNodes, {
                         filename: 'bom-structure',
+                        cadBomRows,
                       })
                     }
                   >

@@ -6,11 +6,19 @@ import {
   formatPartDesignation,
 } from '@cascadia/commons/types/variants'
 import type { BOMTreeNode } from './types'
+import type { CadBomRow } from '@cascadia/commons/connectors/cad-bom'
 import { downloadDatedCsv } from '@/utils/download'
 
 interface ExportOptions {
   filename?: string
   includeChangeOrderFields?: boolean
+  /**
+   * CAD-only rows from the item's CAD_BOM attribute. When supplied, they are
+   * appended below the linked BOM rows with Source=CAD-only, and the union of
+   * their property keys becomes extra columns. The linked rows keep their
+   * existing column positions and get blank cells in those columns.
+   */
+  cadBomRows?: Array<CadBomRow>
 }
 
 interface FlattenedNode {
@@ -101,9 +109,18 @@ export function exportBomTreeToCsv(
   const {
     filename = 'bom-structure',
     includeChangeOrderFields: includeChangeOrderFields = false,
+    cadBomRows = [],
   } = options
 
   const flattened = flattenBomTree(nodes)
+  const includeCad = cadBomRows.length > 0
+  const cadPropertyColumns = includeCad
+    ? Array.from(
+        new Set(cadBomRows.flatMap((row) => Object.keys(row.Properties ?? {}))),
+      )
+        .filter((key) => !['Name', 'Type', 'Qty', 'Quantity'].includes(key))
+        .sort((left, right) => left.localeCompare(right))
+    : []
 
   // Build headers
   const headers = [
@@ -126,10 +143,19 @@ export function exportBomTreeToCsv(
   if (includeChangeOrderFields) {
     headers.push('In ECO', 'Change Action')
   }
+  if (includeCad) {
+    headers.push('Source', ...cadPropertyColumns)
+  }
 
-  // Build rows
-  const rows = flattened.map((node) => {
-    const row = [
+  const cadProperties = (row: CadBomRow): Array<string> =>
+    cadPropertyColumns.map((key) => row.Properties?.[key] ?? '')
+
+  // Build rows. Linked parts stay in their existing columns; CAD-only rows are
+  // marked in Source and carry their CAD-authored properties in the appended
+  // columns. Their CadName is the Designation/Name because they have no item
+  // number or PDM revision.
+  const rows: Array<Array<unknown>> = flattened.map((node) => {
+    const row: Array<unknown> = [
       node.level,
       node.itemNumber,
       node.designation,
@@ -149,19 +175,46 @@ export function exportBomTreeToCsv(
     if (includeChangeOrderFields) {
       row.push(node.isInEco ? 'Yes' : '', node.changeAction ?? '')
     }
-
-    return row.map(escapeCSV)
+    if (includeCad) {
+      row.push('BOM', ...cadPropertyColumns.map(() => ''))
+    }
+    return row
   })
+
+  if (includeCad) {
+    for (const cadRow of cadBomRows) {
+      const row: Array<unknown> = [
+        0,
+        '',
+        cadRow.CadName,
+        cadRow.CadName,
+        '',
+        '',
+        cadRow.Type ?? '',
+        cadRow.Quantity ?? '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+      ]
+      if (includeChangeOrderFields) {
+        row.push('', '')
+      }
+      row.push('CAD-only', ...cadProperties(cadRow))
+      rows.push(row)
+    }
+  }
 
   // Combine headers and rows
   const csvContent = [
     headers.join(','),
-    ...rows.map((row) => row.join(',')),
+    ...rows.map((row) => row.map(escapeCSV).join(',')),
   ].join('\n')
 
   downloadDatedCsv(csvContent, filename)
 }
-
 /**
  * Exports a flat list of affected items to CSV (for ECO table view)
  */
