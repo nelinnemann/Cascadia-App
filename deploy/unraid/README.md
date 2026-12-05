@@ -62,6 +62,42 @@ The app is built from `cascadia-app/Dockerfile` (`target: production`) with the
 repository root as the build context. `pull_policy: build` keeps Compose from
 trying to pull the local tag.
 
+## Optional: HTTPS with Caddy's internal CA
+
+The stack has an optional `https` profile. It runs Caddy on port `8443` with a
+certificate from Caddy's local CA for `192.168.1.222`, proxies to `app:3000` over
+the compose network, and gives browsers a trusted secure origin (needed for
+`crypto.randomUUID`, clipboard and similar browser APIs on a LAN).
+
+1. Add `https` to the profiles and point the app at it:
+
+   ```bash
+   BASE_URL=https://192.168.1.222:8443
+   COOKIE_SECURE=true
+   TRUSTED_PROXY_COUNT=1
+   COMPOSE_PROFILES=postgres,jobs,https
+   ```
+
+2. **Pull and Redeploy**, select `postgres`, `jobs`, `https`.
+3. Install Caddy's root certificate on each client that will use the web UI:
+
+   ```bash
+   # on Unraid, after caddy has started:
+   cat /mnt/user/appdata/cascadia/caddy/caddy/pki/authorities/local/root.crt
+   ```
+
+   Copy that PEM to the client and add it to the trusted root store
+   (Windows: `certlm.msc` / PowerShell `Import-Certificate -FilePath root.crt
+   -CertStoreLocation Cert:\LocalMachine\Root`; macOS: Keychain Access →
+   System → Always Trust; iOS: install profile then Certificate Trust
+   Settings; Firefox: Settings → Certificates → Authorities → Import).
+4. Open `https://192.168.1.222:8443` — the certificate is now trusted and
+   sign-in works.
+
+If the Unraid IP changes, update the site address in `deploy/unraid/Caddyfile`
+and redeploy; the CA (and its root) persists in the `CADDY_DATA_DIR` mount. Set
+`CADDY_HTTPS_PORT` / `CADDY_DATA_DIR` in `.env` to override the defaults.
+
 ## Updating the deployment
 
 - **Images only:** *Update Stack* pulls a newer jobs worker; the app image is

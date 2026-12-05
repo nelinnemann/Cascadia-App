@@ -204,6 +204,31 @@ services:
     command: sh -c "node scripts/app-tsx.mjs scripts/boot-migrate.ts && npm run serve"
 
   # ---------------------------------------------------------------------------
+  # HTTPS front door — profile `https`.
+  #
+  # Caddy's local CA signs a certificate for the LAN IP address in Caddyfile;
+  # install its root certificate on clients (README) and the app is served as
+  # a trusted HTTPS origin. The app is proxied over the compose network, so no
+  # host port has to be published for clients.
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: docker.io/library/caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - '${CADDY_HTTPS_PORT:-8443}:8443'
+    volumes:
+      # Persist Caddy's CA and leaf certificates. The root client certificate
+      # lands at <dir>/caddy/pki/authorities/local/root.crt.
+      - ${CADDY_DATA_DIR:-/mnt/user/appdata/cascadia/caddy}:/data
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      - cascadia
+
+  # ---------------------------------------------------------------------------
   # Background jobs — profile `jobs`.
   # ---------------------------------------------------------------------------
   rabbitmq:
