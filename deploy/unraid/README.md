@@ -1,3 +1,6 @@
+> **First-time install?** Start with the end-to-end runbook:
+> [`docs/guides/first-install.md`](../../docs/guides/first-install.md) — PDM stack, first admin,
+> users/programs, the global `TEMPLATES` library, and the BricsCAD connector setup.
 # Unraid deployment: upstream main + virtual BOM (`CAD_BOM`)
 
 This branch exists to run **one web-only feature that is not upstream yet**:
