@@ -218,6 +218,11 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    environment:
+      # The DNS name clients use (must resolve to this host and match
+      # BASE_URL). A bare IP is not usable: browsers do not send SNI for an IP,
+      # so Caddy cannot select a certificate and the TLS handshake aborts.
+      CADDY_HOSTNAME: ${CADDY_HOSTNAME:-192.168.1.222}
     ports:
       - '${CADDY_HTTPS_PORT:-8443}:8443'
     volumes:

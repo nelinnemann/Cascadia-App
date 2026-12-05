@@ -65,14 +65,20 @@ trying to pull the local tag.
 ## Optional: HTTPS with Caddy's internal CA
 
 The stack has an optional `https` profile. It runs Caddy on port `8443` with a
-certificate from Caddy's local CA for `192.168.1.222`, proxies to `app:3000` over
-the compose network, and gives browsers a trusted secure origin (needed for
+certificate from Caddy's local CA, proxies to `app:3000` over the compose
+network, and gives browsers a trusted secure origin (needed for
 `crypto.randomUUID`, clipboard and similar browser APIs on a LAN).
+
+**A hostname is required, not a bare IP.** Browsers do not send SNI for an IP
+address, so Caddy cannot select a certificate and the TLS handshake ends with
+`SSL_ERROR_INTERNAL_ERROR_ALERT`. Use a name that resolves to this host; the
+Unraid hostname (`tower.local` when mDNS works) or a router/DuckDNS record
+pointing at `192.168.1.222`.
 
 1. Add `https` to the profiles and point the app at it:
 
    ```bash
-   BASE_URL=https://192.168.1.222:8443
+   BASE_URL=https://tower.local:8443\n   CADDY_HOSTNAME=tower.local
    COOKIE_SECURE=true
    TRUSTED_PROXY_COUNT=1
    COMPOSE_PROFILES=postgres,jobs,https
