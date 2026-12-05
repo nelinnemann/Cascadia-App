@@ -297,9 +297,8 @@ The installer is unsigned, so SmartScreen may ask **More info → Run anyway**. 
 per-user (`%LOCALAPPDATA%\Programs\CascadiaPdm\Connector`) and needs no elevation.
 
 Optional separate plugin: load `PdmFabExport.brx` with BricsCAD `APPLOAD` for sheet-metal
-export (`^C^CPDMFABEXPORT`). **Do not add it to the Startup Suite on BricsCAD 27.1.06** — that
-BRX currently causes a crash report when BricsCAD closes; load it only for the session where it is
-needed. The connector itself does not depend on it.
+export (`^C^CPDMFABEXPORT`). Build **2026-12-05.G5** is safe to add to the Startup Suite; older
+builds caused a BricsCAD crash report on exit. The connector itself does not depend on it.
 
 ### 7.2 Configure
 
