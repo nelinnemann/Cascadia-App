@@ -233,6 +233,13 @@ services:
     profiles: [jobs]
     restart: unless-stopped
     depends_on:
+      # The worker queries item_type_configs and other tables at startup. Before
+      # migrations ran it crash-looped (the image's healthcheck reports that as
+      # unhealthy), and a health-gated deploy — Compose Manager Plus's "Wait for
+      # Healthy" — treats that as a failed stack. Wait for the app, which applies
+      # the migrations before it becomes healthy.
+      app:
+        condition: service_healthy
       postgres:
         condition: service_healthy
         required: false
