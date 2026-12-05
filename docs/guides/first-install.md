@@ -47,7 +47,8 @@ secure context.
 ### Engineering workstation
 
 - Windows 10/11 x64.
-- BricsCAD **V27** (Pro/Mechanical/BIM; SheetMetal licence only for the separate fab exporter).
+- BricsCAD **V27**. The connector panel works on the BricsCAD editions that load .NET add-ins;
+  the native **BOM Manager** action requires a **Mechanical or Ultimate** licence.
 - **.NET 8 Desktop Runtime** (`Microsoft.WindowsDesktop.App` 8.x).
 - Connector installer `CascadiaPdmConnectorSetup.exe` (1.2.1 or newer).
 
