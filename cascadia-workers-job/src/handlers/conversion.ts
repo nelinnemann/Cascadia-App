@@ -42,7 +42,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '@cascadia/api/db'
 import { takeFirst } from '@cascadia/api/db/take-first'
 import { vaultFiles } from '@cascadia/api/db/schema/vault'
@@ -348,8 +348,24 @@ async function withProgressHeartbeat<T>(
  * rather than hang a second copy of the model on the item. The row's size and
  * hash are rewritten with the bytes they describe, because a retry is a fresh
  * conversion and nothing promises it is byte-identical to the last one.
+ *
+ * A *fresh* conversion of a file the item already has a derivative of — the
+ * "convert again" flow, a refreshed GLB/STL, a re-run after a converter
+ * upgrade — is a new version of that derivative, not a second head. Migration
+ * 0017 (`uq_vault_files_one_latest_main_head`) permits exactly one branchless
+ * latest row per (item, lowercased original file name, applicability): the
+ * insert here would otherwise fail the whole job with a duplicate-key error,
+ * because it always writes `is_latest_version = true`. So the previous
+ * main-head row for the same item/name/variant is demoted in the same
+ * transaction as the insert — atomic, so a failed insert cannot leave the
+ * file with no latest row. Branch output (`branchId` set) is exempt: a branch
+ * row legitimately sits alongside the main head, and the index only covers
+ * branchless rows.
+ *
+ * Exported for its regression test (`conversion.store.test.ts`); the handler
+ * is the only production caller.
  */
-async function storeGeneratedFile(options: {
+export async function storeGeneratedFile(options: {
   itemId: string
   branchId: string | null
   storagePath: string
@@ -387,26 +403,62 @@ async function storeGeneratedFile(options: {
   const existingId = existing[0]?.id
   if (existingId) return { fileId: existingId, reused: true }
 
-  const row = takeFirst(
-    await db
-      .insert(vaultFiles)
-      .values({
-        ...described,
-        itemId: options.itemId,
-        branchId: options.branchId,
-        fileName: options.fileName,
-        originalFileName: options.fileName,
-        storageType: options.storage.type,
-        storagePath: options.storagePath,
-        fileVersion: 1,
-        isLatestVersion: true,
-        uploadedBy: options.uploadedBy,
-        applicability: options.applicability,
-        fileCategory: options.fileCategory,
-      })
-      .returning({ id: vaultFiles.id }),
-    'vault_files row',
-  )
+  // Demote the previous main head and insert the new one as one unit. Two
+  // statements were the failure: a fresh conversion inserted a second
+  // `is_latest_version = true, branch_id IS NULL` row for a file that already
+  // had one, and 0017's partial unique index rejected the insert — the
+  // conversion job failed after the mesh had already been written to storage.
+  // The demote only touches branchless rows: a branch conversion keeps its
+  // behaviour (its row sits beside the main head, which the index exempts).
+  const row = await db.transaction(async (tx) => {
+    if (options.branchId === null) {
+      await tx
+        .update(vaultFiles)
+        .set({
+          isLatestVersion: false,
+          // A superseded row is nobody's to edit or to show as the item's
+          // scope default; 0017's own dedupe cleared the same flags.
+          isCheckedOut: false,
+          checkedOutBy: null,
+          checkedOutAt: null,
+          isItemThumbnail: false,
+          isPrimaryModel: false,
+        })
+        .where(
+          and(
+            eq(vaultFiles.itemId, options.itemId),
+            sql`lower(${vaultFiles.originalFileName}) = lower(${options.fileName})`,
+            options.applicability
+              ? eq(vaultFiles.applicability, options.applicability)
+              : isNull(vaultFiles.applicability),
+            eq(vaultFiles.isLatestVersion, true),
+            isNull(vaultFiles.branchId),
+            isNull(vaultFiles.deletedAt),
+          ),
+        )
+    }
+
+    return takeFirst(
+      await tx
+        .insert(vaultFiles)
+        .values({
+          ...described,
+          itemId: options.itemId,
+          branchId: options.branchId,
+          fileName: options.fileName,
+          originalFileName: options.fileName,
+          storageType: options.storage.type,
+          storagePath: options.storagePath,
+          fileVersion: 1,
+          isLatestVersion: true,
+          uploadedBy: options.uploadedBy,
+          applicability: options.applicability,
+          fileCategory: options.fileCategory,
+        })
+        .returning({ id: vaultFiles.id }),
+      'vault_files row',
+    )
+  })
   return { fileId: row.id, reused: false }
 }
 
