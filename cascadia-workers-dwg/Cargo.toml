@@ -1,0 +1,10 @@
+[package]
+name = "cascadia-dwg-converter"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Test-only DWG/DXF to GLB converter built on acadrust."
+
+[dependencies]
+acadrust = { version = "=0.6.9", features = ["export"] }
+serde_json = "1"

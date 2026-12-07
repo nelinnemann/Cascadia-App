@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Cascadia PLM LLC
+#
+# Test-only overlay for the native DWG converter. It is opt-in via the
+# `dwg-test` profile and is not part of the deployment stack.
+
+services:
+  dwg-converter:
+    profiles: [dwg-test]
+    build:
+      context: ${CASCADIA_SOURCE:-../..}
+      dockerfile: cascadia-workers-dwg/Dockerfile
+    image: cascadia-dwg-converter:test
+    volumes:
+      - ${DWG_TEST_INPUT:-../../DWGTESTFILES}:/data/input:ro
+      - ${DWG_TEST_OUTPUT:-../../research/dwg-benchmark/docker}:/data/output
+    command: ['/data/input', '/data/output', '--recursive']
