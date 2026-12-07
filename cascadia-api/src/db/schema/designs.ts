@@ -124,10 +124,9 @@ export const designs = pgTable(
       () => lifecycleDefinitions.id,
       { onDelete: 'restrict' },
     ),
-    deviationWorkflowDefinitionId: uuid('deviation_workflow_definition_id').references(
-      () => lifecycleDefinitions.id,
-      { onDelete: 'restrict' },
-    ),
+    deviationWorkflowDefinitionId: uuid(
+      'deviation_workflow_definition_id',
+    ).references(() => lifecycleDefinitions.id, { onDelete: 'restrict' }),
     xcoWorkflowDefinitionId: uuid('xco_workflow_definition_id').references(
       () => lifecycleDefinitions.id,
       { onDelete: 'restrict' },

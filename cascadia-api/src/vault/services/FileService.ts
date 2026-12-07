@@ -1244,10 +1244,7 @@ export class FileService {
           isPrimaryModel: false,
         })
         .where(
-          and(
-            eq(vaultFiles.id, file.id),
-            eq(vaultFiles.isLatestVersion, true),
-          ),
+          and(eq(vaultFiles.id, file.id), eq(vaultFiles.isLatestVersion, true)),
         )
     }
 

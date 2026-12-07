@@ -13,13 +13,13 @@ runbook: PDM stack → first admin → users/program → template library → Br
 
 The stack runs five services:
 
-| Service | Role |
-|---|---|
-| `app` | Cascadia web UI, API, vault and migrations — built locally from this fork |
-| `postgres` | PDM database |
-| `rabbitmq` | jobs queue |
-| `jobs-worker` | background jobs, including the upstream OCCT WASM CAD converter |
-| `caddy` | optional HTTPS front door with a private local CA |
+| Service       | Role                                                                      |
+| ------------- | ------------------------------------------------------------------------- |
+| `app`         | Cascadia web UI, API, vault and migrations — built locally from this fork |
+| `postgres`    | PDM database                                                              |
+| `rabbitmq`    | jobs queue                                                                |
+| `jobs-worker` | background jobs, including the upstream OCCT WASM CAD converter           |
+| `caddy`       | optional HTTPS front door with a private local CA                         |
 
 Recommended URL shape for a LAN install:
 
@@ -60,14 +60,14 @@ secure context.
 
 Add a **Git-backed stack**:
 
-| Setting | Value |
-|---|---|
-| Stack name | `cascadia` |
-| Repository | `https://github.com/nelinnemann/Cascadia-App.git` |
-| Branch | `main` |
-| Compose file | `deploy/unraid/docker-compose.yml` |
-| Environment file | `/mnt/user/appdata/cascadia/.env` |
-| Profiles | `postgres`, `jobs`, `https` |
+| Setting          | Value                                             |
+| ---------------- | ------------------------------------------------- |
+| Stack name       | `cascadia`                                        |
+| Repository       | `https://github.com/nelinnemann/Cascadia-App.git` |
+| Branch           | `main`                                            |
+| Compose file     | `deploy/unraid/docker-compose.yml`                |
+| Environment file | `/mnt/user/appdata/cascadia/.env`                 |
+| Profiles         | `postgres`, `jobs`, `https`                       |
 
 ### 2.2 Generate the environment
 
@@ -155,13 +155,13 @@ redeployed.
 
 Wizard steps:
 
-| Step | What to do |
-|---|---|
-| Organization | company/organisation details used in reports and audit headers |
-| Users | add engineers and administrators, assign roles, set initial passwords |
-| AI providers | optional; skip if not used |
-| Programs & data | create the first program/design/part, or load the sample catalog |
-| Summary | finish |
+| Step            | What to do                                                            |
+| --------------- | --------------------------------------------------------------------- |
+| Organization    | company/organisation details used in reports and audit headers        |
+| Users           | add engineers and administrators, assign roles, set initial passwords |
+| AI providers    | optional; skip if not used                                            |
+| Programs & data | create the first program/design/part, or load the sample catalog      |
+| Summary         | finish                                                                |
 
 ---
 
@@ -216,13 +216,13 @@ After saving, open the program and add the team members (section 4).
 
 **Designs → Create Design**
 
-| Field | Value |
-|---|---|
-| Name | descriptive name, e.g. `Test Design` |
-| Code | short unique code, e.g. `TEST-DESIGN` |
-| Type | **Engineering** |
-| Program | the program from 5.1 |
-| Family | optional |
+| Field   | Value                                 |
+| ------- | ------------------------------------- |
+| Name    | descriptive name, e.g. `Test Design`  |
+| Code    | short unique code, e.g. `TEST-DESIGN` |
+| Type    | **Engineering**                       |
+| Program | the program from 5.1                  |
+| Family  | optional                              |
 
 The connector will show this design under the program once the signed-in user is a program member.
 
@@ -238,11 +238,11 @@ PDM item.
 
 **Designs → Create Design**
 
-| Field | Value |
-|---|---|
-| Name | `Templates` |
-| Code | `TEMPLATES` |
-| Type | **Library** |
+| Field   | Value          |
+| ------- | -------------- |
+| Name    | `Templates`    |
+| Code    | `TEMPLATES`    |
+| Type    | **Library**    |
 | Program | **No Program** |
 
 The code is significant: the default is `TEMPLATES` and can be overridden per workstation with
@@ -370,16 +370,16 @@ Keep the Caddy CA data: replacing it forces every client to trust a new root.
 
 ## 10. Troubleshooting quick reference
 
-| Symptom | Check |
-|---|---|
-| Browser login loops | `BASE_URL`, `COOKIE_SECURE=true`, `TRUSTED_PROXY_COUNT=1`, `BASE_URL` must equal the URL in the browser |
-| HTTPS warning / connector cannot trust | stack must be on `e0ac475+`; `https://host:8443/ca.crt` must return PEM; connector 1.3.15+ |
-| Connector tree empty, web shows designs | API-key user lacks program membership; add to program, mint a **new** key |
-| “no Templates design found” | global Library design with code `TEMPLATES` and **No Program**, containing items with `.dwg` |
-| Template item not listed | item has no `.dwg` file, or the file is not a model/attachment the connector can resolve |
-| Jobs worker unhealthy after first deploy | wait for app migrations/app health; worker waits on the app |
-| Caddy port conflict | change `CADDY_HTTPS_PORT` and update `BASE_URL` |
-| Certificate imported but still untrusted | you imported a leaf from `certificates/local/...`; use `pki/authorities/local/root.crt` |
+| Symptom                                  | Check                                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Browser login loops                      | `BASE_URL`, `COOKIE_SECURE=true`, `TRUSTED_PROXY_COUNT=1`, `BASE_URL` must equal the URL in the browser |
+| HTTPS warning / connector cannot trust   | stack must be on `e0ac475+`; `https://host:8443/ca.crt` must return PEM; connector 1.3.15+              |
+| Connector tree empty, web shows designs  | API-key user lacks program membership; add to program, mint a **new** key                               |
+| “no Templates design found”              | global Library design with code `TEMPLATES` and **No Program**, containing items with `.dwg`            |
+| Template item not listed                 | item has no `.dwg` file, or the file is not a model/attachment the connector can resolve                |
+| Jobs worker unhealthy after first deploy | wait for app migrations/app health; worker waits on the app                                             |
+| Caddy port conflict                      | change `CADDY_HTTPS_PORT` and update `BASE_URL`                                                         |
+| Certificate imported but still untrusted | you imported a leaf from `certificates/local/...`; use `pki/authorities/local/root.crt`                 |
 
 ---
 

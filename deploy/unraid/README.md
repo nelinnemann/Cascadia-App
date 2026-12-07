@@ -1,6 +1,7 @@
 > **First-time install?** Start with the end-to-end runbook:
 > [`docs/guides/first-install.md`](../../docs/guides/first-install.md) — PDM stack, first admin,
 > users/programs, the global `TEMPLATES` library, and the BricsCAD connector setup.
+
 # Unraid deployment: upstream main + virtual BOM (`CAD_BOM`)
 
 This branch exists to run **one web-only feature that is not upstream yet**:
@@ -42,14 +43,14 @@ mode `0600`. Existing files are preserved; pass `--force` to regenerate.
 
 Use a **Git-backed stack** (not the published upstream images):
 
-| Setting | Value |
-| --- | --- |
-| Stack name | `cascadia` |
-| Repository | `https://github.com/nelinnemann/Cascadia-App.git` |
-| Branch | `main` |
-| Compose file path | `deploy/unraid/docker-compose.yml` |
-| Environment file | `/mnt/user/appdata/cascadia/.env` |
-| Profiles | `postgres`, `jobs` |
+| Setting           | Value                                             |
+| ----------------- | ------------------------------------------------- |
+| Stack name        | `cascadia`                                        |
+| Repository        | `https://github.com/nelinnemann/Cascadia-App.git` |
+| Branch            | `main`                                            |
+| Compose file path | `deploy/unraid/docker-compose.yml`                |
+| Environment file  | `/mnt/user/appdata/cascadia/.env`                 |
+| Profiles          | `postgres`, `jobs`                                |
 
 1. Generate the `.env` with the Unraid bundle's `setup.sh --no-start` (or copy
    `deploy/unraid/.env.example` and fill it in) and point the stack's
@@ -138,11 +139,11 @@ redeploy; the CA (and its root) persists in the `CADDY_DATA_DIR` mount. Set
 
 ## Updating the deployment
 
-- **Images only:** *Update Stack* pulls a newer jobs worker; the app image is
+- **Images only:** _Update Stack_ pulls a newer jobs worker; the app image is
   local, so it is not changed by that.
 - **Feature/config changes:** merge new commits (for example a newer
   `upstream/main`, or fixes to `feat/cad-bom-contract`) into this branch, push,
-  then *Pull and Redeploy* in Compose Manager Plus. The app image is rebuilt.
+  then _Pull and Redeploy_ in Compose Manager Plus. The app image is rebuilt.
 - Keep this branch a **deployment branch**: it is the only place the Unraid
   compose file lives, so a merge conflict here is about the compose file, not
   the feature.
