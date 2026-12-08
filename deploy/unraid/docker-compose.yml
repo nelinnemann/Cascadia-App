@@ -94,6 +94,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       FILE_STORAGE_PATH: /app/storage/files
       CAD_CONVERTER: ${CAD_CONVERTER:-node}
+      CAD_DWG_CONVERTER: ${CAD_DWG_CONVERTER:-acadrust}
       RABBITMQ_URL: ${RABBITMQ_URL:-}
     ports:
       - '${APP_BIND:-0.0.0.0}:${APP_PORT:-3000}:3000'
@@ -163,10 +164,14 @@ services:
       - cascadia
 
   jobs-worker:
-    # Upstream image: includes the merged OCCT 8.0.2 WASM converter. The
-    # virtual-BOM change is web-only, so this worker is intentionally not
-    # rebuilt from the fork.
-    image: ghcr.io/cascadia-plm/cascadia-jobs-worker:${CASCADIA_VERSION:-latest}
+    # Test branch: build the fork's worker locally so the native DWG
+    # converter (acadrust) ships beside the upstream OCCT WASM converter.
+    # For the production deployment, keep the upstream image instead.
+    image: cascadia-jobs-worker:acadrust-test
+    build:
+      context: ${CASCADIA_SOURCE:-../..}
+      dockerfile: cascadia-workers-job/Dockerfile
+    pull_policy: build
     profiles: [jobs]
     restart: unless-stopped
     depends_on:
@@ -187,6 +192,7 @@ services:
       JOB_TYPES: ${JOB_TYPES:-*}
       JOB_TIMEOUT: ${JOB_TIMEOUT:-300000}
       CAD_CONVERTER: ${CAD_CONVERTER:-node}
+      CAD_DWG_CONVERTER: ${CAD_DWG_CONVERTER:-acadrust}
       OCCT_CONVERT_TIMEOUT_MS: ${OCCT_CONVERT_TIMEOUT_MS:-}
       OCCT_MAX_RSS_MB: ${OCCT_MAX_RSS_MB:-}
       CAD_CONVERT_MAX_STEP_MB: ${CAD_CONVERT_MAX_STEP_MB:-}

@@ -95,6 +95,22 @@ RUN npm ci --omit=dev --ignore-scripts && \
     npm cache clean --force
 
 # =============================================================================
+# Stage 4b: Native DWG converter (test branch)
+# =============================================================================
+# acadrust is pure Rust, so the converter is a static musl binary. It lives in
+# the jobs worker image beside the OCCT assets and is invoked directly for DWG
+# inputs.
+FROM docker.io/library/rust:1.90-alpine AS dwg-converter
+
+RUN apk add --no-cache musl-dev && \
+    rustup target add x86_64-unknown-linux-musl
+
+WORKDIR /src
+COPY cascadia-workers-dwg/Cargo.toml cascadia-workers-dwg/Cargo.lock ./
+COPY cascadia-workers-dwg/src ./src
+RUN cargo build --release --locked --target x86_64-unknown-linux-musl
+
+# =============================================================================
 # Stage 5: OCCT WebAssembly converter assets
 # =============================================================================
 # The STEP/IGES -> GLB converter the conversion handler loads at runtime, and
@@ -155,6 +171,10 @@ COPY --from=occt-assets /occt-assets/licenses/ ./licenses/occt/
 COPY --from=builder /app/cascadia-workers-job/occt/occt-convert-child.js ./occt/occt-convert-child.js
 COPY --from=builder /app/cascadia-workers-job/occt/package.json ./occt/package.json
 ENV OCCT_WASM_DIR=/app/occt
+
+# Native DWG converter binary (test branch).
+COPY --from=dwg-converter /src/target/x86_64-unknown-linux-musl/release/cascadia-dwg-converter /app/dwg-converter
+ENV DWG_CONVERTER_PATH=/app/dwg-converter
 
 # Attribution for what this image redistributes. Hand-written; it names the
 # files fetched above.

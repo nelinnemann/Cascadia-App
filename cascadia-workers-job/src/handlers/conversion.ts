@@ -38,10 +38,12 @@
  *   to 1.0 / 0.5 / 0.25 mm and there is no angular deflection.
  */
 
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '@cascadia/api/db'
 import { takeFirst } from '@cascadia/api/db/take-first'
@@ -49,6 +51,11 @@ import { vaultFiles } from '@cascadia/api/db/schema/vault'
 import { JobService } from '@cascadia/api/jobs/JobService'
 import { NonRetryableJobError } from '@cascadia/api/jobs/execution-errors'
 import { cadConversionConfig } from '@cascadia/api/jobs/definitions/conversion/config'
+import {
+  CAD_DWG_CONVERTER_ENV_VAR,
+  cadDwgConversionEnabled,
+  cadDwgConverterModeFromEnv,
+} from '@cascadia/api/jobs/definitions/conversion/dwg'
 import {
   CAD_PYTHON_FALLBACK_JOB_TYPE,
   cadConverterModeFromEnv,
@@ -97,6 +104,11 @@ import type {
   JobReleased,
 } from '@cascadia/api/jobs/types'
 import type { VaultStorage } from '@cascadia/api/vault/storage/types'
+
+const execFileAsync = promisify(execFile)
+
+/** The native converter release bundled in this test image. */
+const DWG_CONVERTER_VERSION = 'acadrust 0.6.9'
 
 /** Matches the size the Python worker's thumbnail renderer used. */
 const THUMBNAIL_SIZE_PX = 512
@@ -507,6 +519,101 @@ async function assertMemoryAvailable(plan: ConversionPlan): Promise<void> {
   }
 }
 
+async function runDwgConverter(
+  inputPath: string,
+  outputDir: string,
+  deflectionMm: number,
+  timeoutMs: number,
+): Promise<{
+  childPid: number | null
+  peakRssBytes: number | null
+  glbBytes: number
+  stlBytes: number
+  withThumbnail: boolean
+  withStl: boolean
+  timings: {
+    loadMs: number
+    readMs: number
+    convertMs: number
+    totalMs: number
+  }
+}> {
+  const binary = process.env.DWG_CONVERTER_PATH ?? '/app/dwg-converter'
+  const startedAt = Date.now()
+  try {
+    await fs.access(binary)
+  } catch {
+    throw new Error(
+      `The native DWG converter is not installed at ${binary}. ` +
+        'Rebuild the jobs worker image with the acadrust stage.',
+    )
+  }
+  try {
+    await execFileAsync(
+      binary,
+      [inputPath, outputDir, '--tolerance', String(deflectionMm)],
+      { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 },
+    )
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error)
+    throw new Error(`acadrust conversion failed: ${text}`)
+  }
+  const glbPath = path.join(outputDir, 'input.glb')
+  const glbBytes = (await fs.stat(glbPath)).size
+  const elapsedMs = Date.now() - startedAt
+  return {
+    childPid: null,
+    peakRssBytes: null,
+    glbBytes,
+    stlBytes: 0,
+    withThumbnail: false,
+    withStl: false,
+    timings: {
+      loadMs: 0,
+      readMs: 0,
+      convertMs: elapsedMs,
+      totalMs: elapsedMs,
+    },
+  }
+}
+
+/** Triangle/material counts from a native GLB, without rewriting its frame. */
+function readNativeGlbStats(glb: Buffer): GlbNodeStats | null {
+  try {
+    const jsonLength = glb.readUInt32LE(12)
+    const json = JSON.parse(
+      glb.subarray(20, 20 + jsonLength).toString('utf8'),
+    ) as {
+      accessors?: Array<{ count?: number }>
+      meshes?: Array<{
+        primitives?: Array<{
+          indices?: number
+          attributes?: { POSITION?: number }
+        }>
+      }>
+      nodes?: Array<unknown>
+      materials?: Array<unknown>
+    }
+    let polygonCount = 0
+    for (const mesh of json.meshes ?? []) {
+      for (const primitive of mesh.primitives ?? []) {
+        const accessor = primitive.indices ?? primitive.attributes?.POSITION
+        if (accessor === undefined) continue
+        polygonCount += Math.floor((json.accessors?.[accessor]?.count ?? 0) / 3)
+      }
+    }
+    return {
+      polygonCount,
+      meshes: json.meshes?.length ?? 0,
+      nodes: json.nodes?.length ?? 0,
+      materials: json.materials?.length ?? 0,
+      hasColors: false,
+    }
+  } catch {
+    return null
+  }
+}
+
 async function convertAndStore(
   plan: ConversionPlan,
 ): Promise<CadConversionResult> {
@@ -522,9 +629,12 @@ async function convertAndStore(
     payload.outputFormats ?? ['glb', 'stl'],
   )
   const deflectionMm = deflectionForQuality(payload.meshQuality)
-  const software = converter.release
-    ? `occt-wasm ${converter.release}`
-    : 'occt-wasm'
+  const software =
+    operation === 'dwg'
+      ? DWG_CONVERTER_VERSION
+      : converter.release
+        ? `occt-wasm ${converter.release}`
+        : 'occt-wasm'
 
   // A derived file on the same Part keeps the source's configuration (the
   // Python worker's rule). Output directed at another item cannot assume
@@ -569,8 +679,16 @@ async function convertAndStore(
       context,
       plan.projection.projectedDurationMs,
       converting,
-      () =>
-        runConverterInChild({
+      () => {
+        if (operation === 'dwg') {
+          return runDwgConverter(
+            inputPath,
+            temporaryDir,
+            deflectionMm,
+            plan.deadlineMs,
+          )
+        }
+        return runConverterInChild({
           childScript: converter.childScript,
           signal: context.signal,
           timeoutMs: plan.deadlineMs,
@@ -589,7 +707,8 @@ async function convertAndStore(
             thumbnailHeight: THUMBNAIL_SIZE_PX,
             deflectionMm,
           },
-        }),
+        })
+      },
     )
     await context.log.info('CAD converter finished', {
       childPid: run.childPid,
@@ -632,23 +751,30 @@ async function convertAndStore(
     let glb: Buffer = await fs.readFile(glbPath)
     let glbStats: GlbNodeStats | null = null
     let nodeManifest: Array<CadNodeManifestEntry> = []
-    try {
-      // The wasm writer leaves glTF nodes as raw CAD names with no PLM
-      // identity, in metres with the CAD's own axes; rewrite it into what
-      // the viewer and /cad-nodes expect — unique part keys, and the frame
-      // the Python converter stores. It changes the bytes, so what is
-      // hashed and stored is the rewritten file.
-      const rewritten = rewriteConverterGlb(glb)
-      glb = rewritten.glb
-      glbStats = rewritten.stats
-      nodeManifest = rewritten.nodes
-    } catch (error) {
-      await context.log.warn(
-        'GLB rewrite failed; storing the converter output as-is: no part ' +
-          'tree, and in the frame the converter writes (metres, CAD axes) ' +
-          'rather than the one the viewer reads',
-        { error: error instanceof Error ? error.message : String(error) },
-      )
+    if (operation === 'dwg') {
+      // The native converter writes the DWG's own frame and a tree of named
+      // top-level entities. Keep it as-is for this test path; the production
+      // node-key/BOM rewrite belongs with the BOM mapping work.
+      glbStats = readNativeGlbStats(glb)
+    } else {
+      try {
+        // The wasm writer leaves glTF nodes as raw CAD names with no PLM
+        // identity, in metres with the CAD's own axes; rewrite it into what
+        // the viewer and /cad-nodes expect — unique part keys, and the frame
+        // the Python converter stores. It changes the bytes, so what is
+        // hashed and stored is the rewritten file.
+        const rewritten = rewriteConverterGlb(glb)
+        glb = rewritten.glb
+        glbStats = rewritten.stats
+        nodeManifest = rewritten.nodes
+      } catch (error) {
+        await context.log.warn(
+          'GLB rewrite failed; storing the converter output as-is: no part ' +
+            'tree, and in the frame the converter writes (metres, CAD axes) ' +
+            'rather than the one the viewer reads',
+          { error: error instanceof Error ? error.message : String(error) },
+        )
+      }
     }
 
     let glbFileId: string | null = null
@@ -835,11 +961,23 @@ export const cadConversionHandler: JobHandler<
       ? 'step'
       : ['.iges', '.igs'].includes(extension)
         ? 'iges'
-        : null
+        : extension === '.dwg'
+          ? 'dwg'
+          : null
     if (!operation) {
       throw new NonRetryableJobError(
         `Unsupported CAD format: ${extension || '(none)'}. Supported formats: ` +
-          'STEP (.step/.stp), IGES (.iges/.igs)',
+          'STEP (.step/.stp), IGES (.iges/.igs), DWG (.dwg)',
+      )
+    }
+
+    if (
+      operation === 'dwg' &&
+      !cadDwgConversionEnabled(cadDwgConverterModeFromEnv())
+    ) {
+      throw new NonRetryableJobError(
+        `DWG conversion is disabled on this deployment. ` +
+          `Set ${CAD_DWG_CONVERTER_ENV_VAR}=acadrust on the jobs worker to enable it.`,
       )
     }
 
@@ -853,7 +991,12 @@ export const cadConversionHandler: JobHandler<
       })
     }
 
-    const converter = await findConverter()
+    // The native DWG converter has no OCCT assets: it is a single static
+    // binary in this image, so the OCCT installation check does not apply.
+    const converter =
+      operation === 'dwg'
+        ? { dir: '', childScript: '', release: DWG_CONVERTER_VERSION }
+        : await findConverter()
     if (!converter) {
       const searched = converterSearchPath()
       workerLogger.error(
