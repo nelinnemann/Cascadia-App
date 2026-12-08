@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 /**
@@ -9,7 +9,7 @@
  * vault result shape as the Python `cad-converter` worker
  * (`cascadia-workers-cad`), so `POST /api/v1/files/:id/convert`, the jobs API
  * and the viewer are the same whichever converter a deployment runs
- * (`CAD_CONVERTER` — see `definitions/conversion/mode`). The converter ships
+ * (`CAD_CONVERTER` â€” see `definitions/conversion/mode`). The converter ships
  * inside this worker's own image, so the default stack needs no pythonocc
  * container.
  *
@@ -18,8 +18,8 @@
  * 1. Decide whether this converter should run the file at all: a supported
  *    format, not a decomposition, inside the size and time policy
  *    (`conversion-limits.ts`).
- * 2. Take the conversion slot (`conversion-single-flight.ts`) — one conversion
- *    per process and per deployment — and only in turn: the oldest waiting
+ * 2. Take the conversion slot (`conversion-single-flight.ts`) â€” one conversion
+ *    per process and per deployment â€” and only in turn: the oldest waiting
  *    conversion goes first. A job that finds the slot taken, or an older job
  *    waiting, goes back to the queue un-attempted; nothing waits here. See
  *    {@link waitForTurn}.
@@ -30,7 +30,7 @@
  *    rows, make the GLB the item's primary CAD model and link the preview.
  *
  * What happens to a conversion this converter will not finish depends on why
- * — see {@link ConversionGiveUp} — and, for one reason only, on the mode.
+ * â€” see {@link ConversionGiveUp} â€” and, for one reason only, on the mode.
  *
  * Deliberate limits against the Python worker:
  * - `decompose: true` (one mesh per solid) is not supported;
@@ -120,8 +120,8 @@ const THUMBNAIL_SIZE_PX = 512
  *
  * Normally it never gets that far: the conversion ahead of it delivers it the
  * moment the slot is free ({@link deliverNextConversion}). This is what picks
- * the line back up when that hand-over is lost — the worker died between
- * freeing the slot and publishing, or the broker dropped the message — at the
+ * the line back up when that hand-over is lost â€” the worker died between
+ * freeing the slot and publishing, or the broker dropped the message â€” at the
  * price of one claim-and-release per waiting job per interval while a long
  * conversion runs.
  */
@@ -145,12 +145,12 @@ type ConversionOutcome = CadConversionResult | JobReleased
  * Why this converter stops short of finishing a conversion, and what that
  * means for the job:
  *
- * - `retry` — the same file may well convert here next time: the host was
+ * - `retry` â€” the same file may well convert here next time: the host was
  *   short of memory, the converter process vanished, or the conversion ran
  *   out the clock. The job fails through the ordinary retry schedule.
- * - `final` — no converter would do better: OCCT read the file and refused
+ * - `final` â€” no converter would do better: OCCT read the file and refused
  *   it, or this worker has no converter installed. The job fails for good.
- * - `beyond-this-converter` — the file is outside what the wasm converter can
+ * - `beyond-this-converter` â€” the file is outside what the wasm converter can
  *   do at all, and inside what the Python converter can: a decomposition, a
  *   file over the size or time policy, one that hit the wasm memory ceiling.
  *   In `CAD_CONVERTER=multi` the job is handed to the Python converter;
@@ -181,7 +181,7 @@ class ConversionStopped extends Error {
  * - `timeout`: retried. How long a conversion takes depends on what else the
  *   host was doing, and the deadline is a guard against a wedged native call,
  *   not a verdict on the file.
- * - `crashed`: retried. The child vanished without an answer — killed from
+ * - `crashed`: retried. The child vanished without an answer â€” killed from
  *   outside, or it never started.
  * - `converter`: final. OCCT read the file and said no; it will say no again,
  *   and the Python converter runs the same kernel.
@@ -287,7 +287,7 @@ async function deliverNextConversion(): Promise<void> {
  *
  * Not a failure and not an attempt: the row is parked un-counted, where
  * `JobService.findWaitingAhead` and `deliverOldestWaiting` see it as part of
- * the line, ordered by when the conversion was requested. No job log line — a
+ * the line, ordered by when the conversion was requested. No job log line â€” a
  * conversion queued behind a long one comes through here once a minute.
  */
 async function waitForTurn(context: JobContext): Promise<JobReleased> {
@@ -353,7 +353,7 @@ async function withProgressHeartbeat<T>(
 // ============================================================================
 
 /**
- * Store one generated file and insert its vault row — or, on a retried
+ * Store one generated file and insert its vault row â€” or, on a retried
  * attempt, bring the row the earlier attempt wrote up to date.
  *
  * The storage path is keyed on the job id, so it is the same on every
@@ -362,15 +362,15 @@ async function withProgressHeartbeat<T>(
  * hash are rewritten with the bytes they describe, because a retry is a fresh
  * conversion and nothing promises it is byte-identical to the last one.
  *
- * A *fresh* conversion of a file the item already has a derivative of — the
+ * A *fresh* conversion of a file the item already has a derivative of â€” the
  * "convert again" flow, a refreshed GLB/STL, a re-run after a converter
- * upgrade — is a new version of that derivative, not a second head. Migration
+ * upgrade â€” is a new version of that derivative, not a second head. Migration
  * 0017 (`uq_vault_files_one_latest_main_head`) permits exactly one branchless
  * latest row per (item, lowercased original file name, applicability): the
  * insert here would otherwise fail the whole job with a duplicate-key error,
  * because it always writes `is_latest_version = true`. So the previous
  * main-head row for the same item/name/variant is demoted in the same
- * transaction as the insert — atomic, so a failed insert cannot leave the
+ * transaction as the insert â€” atomic, so a failed insert cannot leave the
  * file with no latest row. Branch output (`branchId` set) is exempt: a branch
  * row legitimately sits alongside the main head, and the index only covers
  * branchless rows.
@@ -419,7 +419,7 @@ export async function storeGeneratedFile(options: {
   // Demote the previous main head and insert the new one as one unit. Two
   // statements were the failure: a fresh conversion inserted a second
   // `is_latest_version = true, branch_id IS NULL` row for a file that already
-  // had one, and 0017's partial unique index rejected the insert — the
+  // had one, and 0017's partial unique index rejected the insert â€” the
   // conversion job failed after the mesh had already been written to storage.
   // The demote only touches branchless rows: a branch conversion keeps its
   // behaviour (its row sits beside the main head, which the index exempts).
@@ -547,6 +547,10 @@ interface StagedXrefs {
   warnings: Array<string>
 }
 
+function firstRow<T>(rows: Array<T>): T | undefined {
+  return rows[0]
+}
+
 function sha256Hex(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex').toUpperCase()
 }
@@ -568,7 +572,7 @@ function xrefLayoutPath(xrefPath: string, fallbackName: string): string {
  * item names the targets, their item numbers and the expected DRAWING sha256;
  * the current DWG of each target item is copied out of the vault into a temp
  * root mirroring the drawing's relative layout. Nothing is written to the
- * vault, and a target that cannot be resolved is simply left out of the map —
+ * vault, and a target that cannot be resolved is simply left out of the map â€”
  * the converter turns that into a placeholder node, so the job still completes.
  */
 async function stageXrefs(options: {
@@ -587,7 +591,7 @@ async function stageXrefs(options: {
     xrefStagedBytes: 0,
   }
   const warnings: Array<string> = []
-  const snapshotRow = takeFirst(
+  const snapshotRow = firstRow(
     await db
       .select()
       .from(vaultFiles)
@@ -652,7 +656,7 @@ async function stageXrefs(options: {
   const itemIdForNumber = async (number: string): Promise<string | null> => {
     const key = number.trim().toLowerCase()
     if (targetCache.has(key)) return targetCache.get(key) ?? null
-    const row = takeFirst(
+    const row = firstRow(
       await db
         .select({ id: items.id })
         .from(items)
@@ -678,7 +682,7 @@ async function stageXrefs(options: {
       )
       continue
     }
-    const dwgRow = takeFirst(
+    const dwgRow = firstRow(
       await db
         .select()
         .from(vaultFiles)
@@ -908,8 +912,8 @@ async function convertAndStore(
   )
   try {
     // The child reads the source from a real path. It always comes through
-    // the storage adapter — whichever backend holds it, and with the
-    // adapter's own path checks — into this job's scratch directory.
+    // the storage adapter â€” whichever backend holds it, and with the
+    // adapter's own path checks â€” into this job's scratch directory.
     const inputPath = path.join(temporaryDir, `input.${operation}`)
     await fs.writeFile(inputPath, await storage.retrieve(source.storagePath))
 
@@ -1071,7 +1075,7 @@ async function convertAndStore(
       try {
         // The wasm writer leaves glTF nodes as raw CAD names with no PLM
         // identity, in metres with the CAD's own axes; rewrite it into what
-        // the viewer and /cad-nodes expect — unique part keys, and the frame
+        // the viewer and /cad-nodes expect â€” unique part keys, and the frame
         // the Python converter stores. It changes the bytes, so what is
         // hashed and stored is the rewritten file.
         const rewritten = rewriteConverterGlb(glb)
@@ -1169,7 +1173,7 @@ async function convertAndStore(
     }
 
     // Preview: a 'thumbnail' row under cad-output/<jobId>/, linked from every
-    // stored output and from the source when it is on this item — the
+    // stored output and from the source when it is on this item â€” the
     // convention the Python worker established.
     let thumbnailFileId: string | undefined
     if (run.withThumbnail) {
