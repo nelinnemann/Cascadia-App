@@ -656,7 +656,12 @@ async function convertAndStore(
 
     const glbFileName = `${source.fileName}.glb`
     const stlFileName = `${source.fileName}.stl`
-    const glbPath = path.join(temporaryDir, 'output.glb')
+    // The native DWG converter writes its GLB beside the input it was given
+    // (`input.glb`); the OCCT child writes `output.glb`.
+    const glbPath = path.join(
+      temporaryDir,
+      operation === 'dwg' ? 'input.glb' : 'output.glb',
+    )
     const stlPath = path.join(temporaryDir, 'output.stl')
     const thumbnailPath = path.join(temporaryDir, 'thumbnail.png')
 
