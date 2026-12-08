@@ -139,7 +139,23 @@ export class CadModelNodeService {
           const byHandle = matchSnapshotRow(row, candidates)
           return byHandle
             ? { ...base, part: toPart(byHandle), resolution: 'handle' }
-            : { ...base, part: null, resolution: 'unmatched' }
+            : {
+                ...base,
+                part: {
+                  kind: 'bomRow',
+                  name: row.name,
+                  number: row.number,
+                  ...(row.quantity !== undefined ? { quantity: row.quantity } : {}),
+                  ...(row.rowKey !== undefined ? { rowKey: row.rowKey } : {}),
+                },
+                bomRow: {
+                  rowKey: row.rowKey,
+                  number: row.number,
+                  name: row.name,
+                  quantity: row.quantity,
+                },
+                resolution: 'bom',
+              }
         }
       }
 

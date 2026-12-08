@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { z } from 'zod'
@@ -36,6 +36,16 @@ export interface CadModelNodeCandidate {
 }
 
 /** One selectable part of an assembly model, resolved as far as it can be. */
+/** A virtual part derived from a BOM snapshot row (no PDM item behind it). */
+export interface CadModelNodeBomRowPart {
+  kind: 'bomRow'
+  name: string
+  number: string
+  quantity?: string
+  rowKey?: string
+}
+
+/** One selectable part of an assembly model, resolved as far as it can be. */
 export interface CadModelNode {
   /** glTF node name â€” how the viewer addresses this part. */
   nodeKey: string
@@ -51,13 +61,23 @@ export interface CadModelNode {
   handles?: Array<string>
   polygonCount?: number
   /** The PLM part this node is, or null when nothing resolved it. */
-  part: CadModelNodeCandidate | null
+  part: CadModelNodeCandidate | CadModelNodeBomRowPart | null
+  /**
+   * The matched snapshot row when it produced a virtual part (resolution
+   * `bom`): the row's identity is echoed so the UI can show number/quantity.
+   */
+  bomRow?: {
+    rowKey?: string
+    number: string
+    name: string
+    quantity?: string
+  }
   /**
    * How `part` was arrived at. `manual` and `excluded` are recorded decisions
    * the matcher cannot overrule; `handle` is a deterministic join through the
    * drawing's BOM handle snapshot; `auto` is this read's own name guess.
    */
-  resolution: 'auto' | 'manual' | 'excluded' | 'unmatched' | 'handle'
+  resolution: 'auto' | 'manual' | 'excluded' | 'unmatched' | 'handle' | 'bom'
 }
 
 /**
