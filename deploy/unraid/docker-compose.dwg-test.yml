@@ -14,4 +14,4 @@ services:
     volumes:
       - ${DWG_TEST_INPUT:-../../DWGTESTFILES}:/data/input:ro
       - ${DWG_TEST_OUTPUT:-../../research/dwg-benchmark/docker}:/data/output
-    command: ['/data/input', '/data/output', '--recursive']
+    command: ['/data/input', '/data/output', '--recursive', '--tolerance', '0.5']
