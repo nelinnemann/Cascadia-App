@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 /**
@@ -617,35 +617,45 @@ async function stageXrefs(options: {
     }
   } else {
     // Fallback without a snapshot: the item's own BOM children by item number,
-    // each mapped to its current DWG (basename = item number + .dwg).
-    const edges = await db
-      .select({ targetItemId: itemRelationships.targetItemId })
-      .from(itemRelationships)
-      .where(
-        and(
-          eq(itemRelationships.sourceItemId, itemId),
-          eq(itemRelationships.relationshipType, 'BOM'),
-        ),
-      )
-    const targetIds = edges
-      .map((edge) => edge.targetItemId)
-      .filter((id): id is string => typeof id === 'string')
-    if (targetIds.length > 0) {
-      const targetRows = await db
-        .select({ itemNumber: items.itemNumber })
-        .from(items)
-        .where(inArray(items.id, targetIds))
-      for (const row of targetRows) {
-        if (!row.itemNumber) continue
-        records.push({
-          blockName: row.itemNumber,
-          basename: `${row.itemNumber}.dwg`,
-          targetItemNumber: row.itemNumber,
-          path: `${row.itemNumber}.dwg`,
-          sha256: null,
-        })
+    // each mapped to its current DWG (basename = item number + .dwg). A failure
+    // here must never fail the conversion: without a snapshot the drawing
+    // converts exactly like B1, xrefs simply stay placeholders.
+    try {
+      const edges = await db
+        .select({ targetItemId: itemRelationships.targetId })
+        .from(itemRelationships)
+        .where(
+          and(
+            eq(itemRelationships.sourceId, itemId),
+            eq(itemRelationships.relationshipType, 'BOM'),
+          ),
+        )
+      const targetIds = edges
+        .map((edge) => edge.targetItemId)
+        .filter((id): id is string => typeof id === 'string')
+      if (targetIds.length > 0) {
+        const targetRows = await db
+          .select({ itemNumber: items.itemNumber })
+          .from(items)
+          .where(inArray(items.id, targetIds))
+        for (const row of targetRows) {
+          if (!row.itemNumber) continue
+          records.push({
+            blockName: row.itemNumber,
+            basename: `${row.itemNumber}.dwg`,
+            targetItemNumber: row.itemNumber,
+            path: `${row.itemNumber}.dwg`,
+            sha256: null,
+          })
+        }
+        counters.xrefFallbackBomChildren = records.length
       }
-      counters.xrefFallbackBomChildren = records.length
+    } catch (error) {
+      counters.xrefFallbackFailed = 1
+      warnings.push(
+        `no BOM snapshot and the BOM-children fallback failed (${error instanceof Error ? error.message : String(error)}); converting without staged xrefs`,
+      )
+      records = []
     }
   }
   counters.xrefRecords = records.length
@@ -656,16 +666,21 @@ async function stageXrefs(options: {
   const itemIdForNumber = async (number: string): Promise<string | null> => {
     const key = number.trim().toLowerCase()
     if (targetCache.has(key)) return targetCache.get(key) ?? null
-    const row = firstRow(
-      await db
-        .select({ id: items.id })
-        .from(items)
-        .where(sql`lower(${items.itemNumber}) = ${key}`)
-        .limit(1),
-    )
-    const id = row?.id ?? null
-    targetCache.set(key, id)
-    return id
+    try {
+      const row = firstRow(
+        await db
+          .select({ id: items.id })
+          .from(items)
+          .where(sql`lower(${items.itemNumber}) = ${key}`)
+          .limit(1),
+      )
+      const id = row?.id ?? null
+      targetCache.set(key, id)
+      return id
+    } catch {
+      targetCache.set(key, null)
+      return null
+    }
   }
 
   for (const record of records) {
@@ -922,10 +937,20 @@ async function convertAndStore(
     // are warnings; the converter writes placeholder nodes for them.
     let xrefStage: StagedXrefs | null = null
     if (operation === 'dwg') {
-      xrefStage = await stageXrefs({ itemId: source.itemId, temporaryDir, storage })
-      await context.log.info('DWG xref staging', xrefStage.counters)
-      for (const warning of xrefStage.warnings) {
-        await context.log.warn(warning)
+      try {
+        xrefStage = await stageXrefs({ itemId: source.itemId, temporaryDir, storage })
+        await context.log.info('DWG xref staging', xrefStage.counters)
+        for (const warning of xrefStage.warnings) {
+          await context.log.warn(warning)
+        }
+      } catch (error) {
+        // Staging is an enhancement: an item without a usable snapshot must
+        // convert exactly like B1, not fail the job.
+        xrefStage = null
+        await context.log.warn(
+          'DWG xref staging failed; converting without staged xrefs (placeholders)',
+          { error: error instanceof Error ? error.message : String(error) },
+        )
       }
     }
 
