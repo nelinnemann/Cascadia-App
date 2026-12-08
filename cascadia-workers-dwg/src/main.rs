@@ -49,6 +49,17 @@ struct Converted {
 }
 
 fn main() {
+    // Packaging probe: report the crate version without a conversion input. It
+    // stays ahead of the argument parser so `--version` never needs an input and
+    // output pair; the release image adds its own tag as an OCI label.
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--version") | Some("-V")
+    ) {
+        println!("cascadia-dwg-converter {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     // Feasibility probe (Phase A): dump the DWG's block/insert/attribute/XDATA
     // structure without converting it, for deciding whether the native path can
     // name glTF nodes like the structured OCCT writer does.

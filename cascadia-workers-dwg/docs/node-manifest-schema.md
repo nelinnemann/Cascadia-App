@@ -4,7 +4,7 @@ Written by `cascadia-dwg-converter` next to `<stem>.glb` for every non-`--flat`
 conversion. The jobs worker reads it for `operation === 'dwg'` and stores it as
 `vault_files.cad_metadata.nodes`; the sidecar itself is temporary. It is the
 bridge between the native GLB's node tree and the PDM BOM join (see
-`docs/development/native-dwg-node-contract.md`, sections 4 and 13).
+`native-dwg-node-contract.md`, sections 4 and 13, in this folder).
 
 ## Shape
 
