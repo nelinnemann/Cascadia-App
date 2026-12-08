@@ -757,10 +757,31 @@ async function convertAndStore(
     let glbStats: GlbNodeStats | null = null
     let nodeManifest: Array<CadNodeManifestEntry> = []
     if (operation === 'dwg') {
-      // The native converter writes the DWG's own frame and a tree of named
-      // top-level entities. Keep it as-is for this test path; the production
-      // node-key/BOM rewrite belongs with the BOM mapping work.
+      // The native converter writes the drawing's own frame and, in Phase B1, a
+      // recursive node tree whose leaves carry their DWG handle chains. The GLB
+      // is stored as written (its scene root is already the canonical
+      // millimetre frame); the manifest sidecar becomes `cad_metadata.nodes`.
       glbStats = readNativeGlbStats(glb)
+      const nodesPath = glbPath.replace(/\.glb$/i, '.nodes.json')
+      try {
+        const parsed: unknown = JSON.parse(await fs.readFile(nodesPath, 'utf8'))
+        if (Array.isArray(parsed)) {
+          nodeManifest = parsed as Array<CadNodeManifestEntry>
+        } else {
+          await context.log.warn('Native DWG node manifest was not an array', {
+            nodesPath,
+          })
+        }
+      } catch (error) {
+        await context.log.warn(
+          'Native DWG node manifest missing or unreadable; the GLB is stored ' +
+            'without a part tree',
+          {
+            nodesPath,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        )
+      }
     } else {
       try {
         // The wasm writer leaves glTF nodes as raw CAD names with no PLM

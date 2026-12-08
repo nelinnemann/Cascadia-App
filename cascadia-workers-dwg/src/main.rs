@@ -16,12 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use acadrust::io::export::gltf::{
-    assemble_glb, export_document, export_document_by_entity, AssemblyNode, GlbExport, GlbOptions,
-};
+use acadrust::io::export::gltf::{export_document, GlbExport, GlbOptions};
 use acadrust::xdata::XDataValue;
 use acadrust::{CadDocument, DwgReader, DxfReader, EntityType, Handle};
 use serde_json::{json, Value};
+
+mod structure;
 
 const USAGE: &str = "usage: cascadia-dwg-converter <input .dwg/.dxf or folder> <output folder> [--recursive] [--flat] [--tolerance <drawing units>] [--unit <INSUNITS>]";
 
@@ -37,6 +37,9 @@ struct Args {
 struct Converted {
     glb: Vec<u8>,
     report: Value,
+    /// Node-tree manifest (Phase B1): written next to the GLB as a sidecar and
+    /// stored by the jobs worker as `cad_metadata.nodes`.
+    manifest: Option<Value>,
     triangles: usize,
     materials: usize,
     skipped: usize,
@@ -121,7 +124,12 @@ fn main() {
                     object.insert("status".to_string(), json!("ok"));
                     object.insert("milliseconds".to_string(), json!(milliseconds));
                 }
-                if let Err(message) = write_outputs(&output, &converted.glb, &converted.report) {
+                if let Err(message) = write_outputs(
+                    &output,
+                    &converted.glb,
+                    &converted.report,
+                    converted.manifest.as_ref(),
+                ) {
                     eprintln!("[{}/{}] failed {name}: {message}", index + 1, inputs.len());
                     failures += 1;
                     continue;
@@ -286,67 +294,28 @@ fn convert(path: &Path, options: &GlbOptions, flat: bool) -> Result<Converted, S
         return Ok(flat_converted(&doc, export));
     }
 
-    let parts = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        export_document_by_entity(&doc, options)
+    // Phase B1: recursive node tree + handles manifest. The recursive walk
+    // exports each geometry entity from a scratch document so a leaf can be
+    // named by its instance path and carry its DWG handle chain.
+    let name = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "drawing".to_string());
+    let built = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        structure::build(&doc, options, &name)
     })) {
-        Ok(parts) => parts,
+        Ok(Ok(built)) => built,
+        Ok(Err(message)) => return Err(message),
         Err(panic) => return Err(format!("export panicked: {}", panic_text(&panic))),
     };
-    if parts.is_empty() {
-        // A drawing with no drawable entity still answers with the flat
-        // exporter's empty result, so the report says why nothing was written.
-        let export = export_document(&doc, options);
-        return Ok(flat_converted(&doc, export));
-    }
-
-    let mut children = Vec::new();
-    let mut part_reports = Vec::new();
-    let mut triangles = 0usize;
-    let mut materials = 0usize;
-    let mut skipped = 0usize;
-    let mut fallbacks = 0usize;
-    for (handle, export) in parts {
-        triangles += export.report.triangle_count;
-        materials += export.report.materials.len();
-        skipped += export.report.skipped.len();
-        fallbacks += export.report.fallbacks.len();
-        let label = entity_label(&doc, handle);
-        part_reports.push(json!({
-            "handle": format!("{handle:?}"),
-            "name": label,
-            "triangle_count": export.report.triangle_count,
-        }));
-        children.push(AssemblyNode {
-            name: label,
-            glb: Some(export.glb),
-            extras: Some(json!({ "handle": format!("{handle:?}") })),
-            ..AssemblyNode::default()
-        });
-    }
-    let root = AssemblyNode {
-        name: path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_else(|| "drawing".to_string()),
-        children,
-        ..AssemblyNode::default()
-    };
-    let glb =
-        assemble_glb(&root).map_err(|error| format!("cannot assemble {}: {error}", root.name))?;
     Ok(Converted {
-        glb,
-        report: json!({
-            "mode": "tree",
-            "triangle_count": triangles,
-            "materials": materials,
-            "skipped": skipped,
-            "fallbacks": fallbacks,
-            "parts": part_reports,
-        }),
-        triangles,
-        materials,
-        skipped,
-        fallbacks,
+        glb: built.glb,
+        report: built.report,
+        manifest: Some(built.manifest),
+        triangles: built.triangles,
+        materials: built.materials,
+        skipped: built.skipped,
+        fallbacks: built.fallbacks,
     })
 }
 
@@ -359,6 +328,7 @@ fn flat_converted(doc: &CadDocument, export: GlbExport) -> Converted {
     }
     Converted {
         glb: export.glb,
+        manifest: None,
         report,
         triangles: export.report.triangle_count,
         materials: export.report.materials.len(),
@@ -387,7 +357,7 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "unknown panic".to_string())
 }
 
-// â”€â”€ Phase A feasibility probe: DWG block/insert/attribute/XDATA structure â”€â”€â”€â”€
+// ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ Phase A feasibility probe: DWG block/insert/attribute/XDATA structure ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬
 
 struct BlockIdentity {
     count: u32,
@@ -681,7 +651,12 @@ fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> V
     })
 }
 
-fn write_outputs(output: &Path, glb: &[u8], report: &Value) -> Result<(), String> {
+fn write_outputs(
+    output: &Path,
+    glb: &[u8],
+    report: &Value,
+    manifest: Option<&Value>,
+) -> Result<(), String> {
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
@@ -693,5 +668,14 @@ fn write_outputs(output: &Path, glb: &[u8], report: &Value) -> Result<(), String
         &report_path,
         serde_json::to_string_pretty(report).unwrap_or_default(),
     )
-    .map_err(|error| format!("cannot write {}: {error}", report_path.display()))
+    .map_err(|error| format!("cannot write {}: {error}", report_path.display()))?;
+    if let Some(manifest) = manifest {
+        let manifest_path = output.with_extension("nodes.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(manifest).unwrap_or_default(),
+        )
+        .map_err(|error| format!("cannot write {}: {error}", manifest_path.display()))?;
+    }
+    Ok(())
 }

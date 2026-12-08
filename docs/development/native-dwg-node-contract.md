@@ -349,3 +349,38 @@ services:
 `10272-alone.glb`, `10272-with-xrefs.glb`), analysis scripts (`analyze_structure.py`, `glb_handles.py`,
 `summarize_probe.py`, `list_10272_xrefs.py`), build/VM scripts (`vm-*.sh`), `glb_inspect.py`.
 Heartbeat: `%TEMP%\CascadiaPdm\agents\pdm-deploy-2612.status`.
+
+## 13. Phase B1 implementation notes (this branch)
+
+Implemented in `cascadia-workers-dwg/src/structure.rs` (converter) and
+`cascadia-workers-job/src/handlers/conversion.ts` (worker), exactly to §4:
+
+- **Tree walk:** model space → INSERT = grouping node (name = block name, extras carry the insert
+  handle and chain); block content expanded recursively; each mesh-bearing entity becomes a leaf,
+  exported from a scratch `CadDocument` that keeps the source header (INSUNITS/INSBASE) and has the
+  composed insert transform applied. Xref inserts (empty definition) are skipped in B1; B2
+  (`src/xref.rs`) resolves them from the PDM and writes placeholder nodes with a warning when a
+  referenced DWG is missing (conversion still completes).
+- **Leaf extras:** `handle` (leaf handle, uppercase hex of `Handle.value()`), `cascadiaHandles`
+  (top-level insert handles…leaf), `cascadiaNodeKey`, `cascadiaPartName`, `cascadiaPath`.
+  Grouping nodes carry `handle`, `cascadiaHandles`, `cascadiaNodeKey`, `cascadiaPath`.
+- **nodeKey:** instance path joined `/` with the existing `#2`, `#3` repeat rule; `node.name` =
+  nodeKey; `cascadiaPath` keeps the raw label path.
+- **Manifest sidecar:** the converter writes `<stem>.nodes.json` next to `<stem>.glb`:
+
+  ```jsonc
+  [ { "nodeKey": "…", "name": "…", "path": ["…"], "handles": ["4B0"], "polygonCount": 160,
+      "partName": "Solid3D#4B0" } ]
+  ```
+
+  `nodeKey/name/path/polygonCount` are the existing `CadNodeManifestEntry`; `handles` and `partName`
+  are additive (optional in the worker type). The worker reads the sidecar for `operation === 'dwg'`
+  and stores it as `cad_metadata.nodes` (`handles` included); the sidecar is temporary.
+- **Frame:** root scale `[1000,1000,1000]`, no rotation (native vertices are Y-up metres; the axis
+  swap is already baked). Leaf `extras.source` (mm, bbox_mm) is preserved by the assembler; bbox in
+  millimetres is the acceptance check against `source.bbox_mm`.
+- **Hex normalisation:** every handle in extras/manifest is `format!("{:X}", handle.value())` —
+  uppercase, no `0x`, no leading zeros; identical to BricsCAD `AcDbHandle::getIntoAsciiBuffer` and to
+  the connector's `rowEntities` handle text. No decimal/Debug forms are written on the native path.
+- **Backwards compatibility:** `--flat` keeps the old single-scene export; STEP/OCCT path untouched.
+  The `--dump-structure` probe mode stays.
