@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 //! Test-only DWG/DXF to GLB converter built on `acadrust`.
@@ -461,6 +461,33 @@ fn dump_structure(path: &Path) -> Result<Value, String> {
         "file": path.display().to_string(),
         "model_space_entity_count": doc.model_space_entities().count(),
         "block_record_count": doc.block_records.len(),
+        "xref_block_count": doc
+            .block_records
+            .iter()
+            .filter(|record| {
+                record.flags.is_xref
+                    || record.flags.is_xref_overlay
+                    || record.flags.is_external
+                    || !record.xref_path.is_empty()
+            })
+            .count(),
+        "file_dependencies": doc
+            .file_dependencies
+            .iter()
+            .map(|dependency| {
+                json!({
+                    "feature": dependency.feature,
+                    "file_name": dependency.file_name,
+                    "found_path": dependency.found_path,
+                    "fingerprint_guid": dependency.fingerprint_guid,
+                    "version_guid": dependency.version_guid,
+                    "timestamp": dependency.timestamp,
+                    "file_size": dependency.file_size,
+                    "affects_graphics": dependency.affects_graphics,
+                    "reference_count": dependency.reference_count,
+                })
+            })
+            .collect::<Vec<_>>(),
         "model_space": model_space,
         "block_records": blocks,
         "top_level_insert_identity": identities_json,
@@ -551,6 +578,17 @@ fn entity_summary(
         ]);
         summary["rotation"] = json!(insert.rotation);
         summary["transform"] = json!(format!("{:?}", insert.get_transform()));
+        let record = doc.block_records.get(&insert.block_name);
+        summary["xref"] = json!({
+            "is_xref": record
+                .map(|r| r.flags.is_xref || r.flags.is_xref_overlay || r.flags.is_external)
+                .unwrap_or(false),
+            "xref_path": record.map(|r| r.xref_path.clone()).unwrap_or_default(),
+            "description": record.map(|r| r.description.clone()).unwrap_or_default(),
+            "explodable": record.map(|r| r.explodable).unwrap_or(false),
+            "block_entity_count": record.map(|r| r.entity_handles.len()).unwrap_or(0),
+            "insert_reference_count": record.map(|r| r.insert_handles.len()).unwrap_or(0),
+        });
         let attributes: Vec<Value> = insert
             .attributes
             .iter()
@@ -625,6 +663,13 @@ fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> V
         "anonymous": record.is_anonymous(),
         "units": record.units,
         "description": record.description,
+        "xref_path": record.xref_path,
+        "flag_is_xref": record.flags.is_xref,
+        "flag_is_xref_overlay": record.flags.is_xref_overlay,
+        "flag_is_external": record.flags.is_external,
+        "flag_xref_unloaded": record.flags.is_xref_unloaded,
+        "flag_has_attributes": record.flags.has_attributes,
+        "explodable": record.explodable,
         "entity_count": record.entity_handles.len(),
         "insert_reference_count": record.insert_handles.len(),
         "base_point": [record.base_point.x, record.base_point.y, record.base_point.z],
