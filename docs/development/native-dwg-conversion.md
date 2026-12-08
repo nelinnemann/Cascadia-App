@@ -38,7 +38,9 @@ Next:
 - emit unique `cascadiaNodeKey`, `cascadiaPartName`, `cascadiaPath` in node
   extras
 - store the same `cadMetadata.nodes` manifest shape
-- reuse the existing BOM name matcher and `cad_model_node_links`
+- reuse the native DWG identity join (DWG handle chain + the joined row's exact
+  item number) and `cad_model_node_links`; name matching is only the
+  handle-less (STEP/OCCT, legacy GLB) path
 - decide how block names, attributes and handles map to BOM parts
 
 ### 2. Part tree and picking

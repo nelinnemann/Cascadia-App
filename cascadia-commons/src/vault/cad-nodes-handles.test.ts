@@ -197,10 +197,11 @@ const nodeOf = (
 const candidateOf = (
   itemNumber: string,
   name: string | null = null,
+  masterId: string = `master-${itemNumber}`,
 ): MatchCandidate =>
   toMatchCandidate({
-    id: `item-${itemNumber}`,
-    masterId: `master-${itemNumber}`,
+    id: `item-${masterId}`,
+    masterId,
     itemNumber,
     name,
     itemType: 'Part',
@@ -675,7 +676,7 @@ describe('bomRowPart', () => {
 })
 
 describe('resolveNodePart', () => {
-  it('turns a joined row with no BOM candidate into a virtual part', () => {
+  it('turns a joined row without an item number into a virtual part', () => {
     const result = resolveNodePart(
       nodeOf('Solid3D#4B0', { handles: ['499', '4B0'] }),
       contextOf({
@@ -744,20 +745,26 @@ describe('resolveNodePart', () => {
     expect(result.bomRow?.displayName).toBe('SHS80x80x4-L3500')
   })
 
-  it('keeps a row that names a BOM candidate as a real handle match', () => {
+  it('resolves a joined row whose exact item number matches one candidate', () => {
     const result = resolveNodePart(
       nodeOf('10271', { handles: ['499'] }),
       contextOf({
-        candidates: [candidateOf('10271', '10271')],
-        snapshot: snapshotOf([rowOf({ name: '10271', number: '10271' })]),
+        candidates: [candidateOf('10271', 'Stativ f. 3MW rev2 Cyklon')],
+        snapshot: snapshotOf([
+          rowOf({
+            name: '10271',
+            number: '2',
+            itemNumber: '10271',
+          }),
+        ]),
       }),
     )
     expect(result.resolution).toBe('handle')
     expect(result.part).toEqual({
-      itemId: 'item-10271',
+      itemId: 'item-master-10271',
       masterId: 'master-10271',
       itemNumber: '10271',
-      name: '10271',
+      name: 'Stativ f. 3MW rev2 Cyklon',
       itemType: 'Part',
       revision: 'A',
       state: 'Released',
@@ -765,7 +772,135 @@ describe('resolveNodePart', () => {
     expect(result.bomRow).toBeUndefined()
   })
 
-  it('lets a manual link outrank the row the node joins', () => {
+  it('normalises the row item number exactly as the candidates are', () => {
+    // Same `normalizeCadName` both sides: case, padding and a tool extension
+    // on the connector's item number must not defeat an identity match.
+    const result = resolveNodePart(
+      nodeOf('SHS-CF-80x80x4', { handles: ['FFC'] }),
+      contextOf({
+        candidates: [candidateOf('SHS-CF-80x80x4')],
+        snapshot: snapshotOf([
+          rowOf({
+            name: 'ISO 657-SQ PIPE',
+            paths: [['FFC']],
+            itemNumber: '  shs-cf-80x80x4.sldprt ',
+          }),
+        ]),
+      }),
+    )
+    expect(result.resolution).toBe('handle')
+    expect(result.part).toMatchObject({ itemNumber: 'SHS-CF-80x80x4' })
+  })
+
+  it('never links a row by its name or number cells', () => {
+    // The rule this change adds: a row naming `10271` used to resolve to the
+    // candidate of that name. The row has no `itemNumber`, so it is the part;
+    // the name is a display label, and a matching name is not identity.
+    const result = resolveNodePart(
+      nodeOf('10271', { handles: ['499'] }),
+      contextOf({
+        candidates: [candidateOf('10271', '10271')],
+        snapshot: snapshotOf([rowOf({ name: '10271', number: '10271' })]),
+      }),
+    )
+    expect(result.resolution).toBe('bom')
+    expect(result.part).toMatchObject({
+      kind: 'bomRow',
+      name: '10271',
+      displayName: '10271',
+      number: '10271',
+    })
+    expect(result.part).not.toHaveProperty('itemId')
+    expect(result.bomRow?.number).toBe('10271')
+  })
+
+  it('takes the row as the part when its item number matches two candidates', () => {
+    // The 10217 situation: duplicate item rows in the BOM carry one item
+    // number. Picking either would be a confidently wrong link, so ambiguity
+    // resolves to the virtual row, never to a coin flip.
+    const result = resolveNodePart(
+      nodeOf('Pipe-EN-10217-7-88.9x2', { handles: ['DD9'] }),
+      contextOf({
+        candidates: [
+          candidateOf('10217', 'Pipe A', 'master-10217-a'),
+          candidateOf('10217', 'Pipe B', 'master-10217-b'),
+        ],
+        snapshot: snapshotOf([
+          rowOf({
+            name: 'Pipe-EN-10217-7-88.9x2',
+            number: '9',
+            paths: [['DD9']],
+            itemNumber: '10217',
+          }),
+        ]),
+      }),
+    )
+    expect(result.resolution).toBe('bom')
+    expect(result.part).toMatchObject({ kind: 'bomRow', itemNumber: '10217' })
+    expect(result.part).not.toHaveProperty('itemId')
+  })
+
+  it('takes the row as the part when its item number matches no candidate', () => {
+    const result = resolveNodePart(
+      nodeOf('Pipe-EN-10217-7-88.9x2', { handles: ['DD9'] }),
+      contextOf({
+        candidates: [candidateOf('99999', 'Some Other Pipe')],
+        snapshot: snapshotOf([
+          rowOf({
+            name: 'Pipe-EN-10217-7-88.9x2',
+            number: '9',
+            paths: [['DD9']],
+            itemNumber: '10217',
+          }),
+        ]),
+      }),
+    )
+    expect(result.resolution).toBe('bom')
+    expect(result.part).toMatchObject({ kind: 'bomRow', itemNumber: '10217' })
+  })
+
+  it('reports a native node whose chain joins no row as unmatched', () => {
+    // The key regression: before this rule the node fell through to the name
+    // matcher and, with a candidate called `10271`, resolved `auto`. A native
+    // DWG node has a chain; if it joins no row the drawing does not identify
+    // it, and no label may stand in for that.
+    const result = resolveNodePart(
+      nodeOf('10271', { handles: ['999', 'ABC'] }),
+      contextOf({
+        candidates: [candidateOf('10271', '10271')],
+        snapshot: snapshotOf([rowOf({ name: '10271', paths: [['499']] })]),
+      }),
+    )
+    expect(result.resolution).toBe('unmatched')
+    expect(result.part).toBeNull()
+  })
+
+  it('reports a native node without handles as unmatched', () => {
+    // An xref placeholder or a pre-B2 leaf in an otherwise native model: the
+    // snapshot is present (native), but the node has no chain to prove itself.
+    const result = resolveNodePart(
+      nodeOf('10271'),
+      contextOf({
+        candidates: [candidateOf('10271', '10271')],
+        snapshot: snapshotOf([rowOf({ name: '10271' })]),
+      }),
+    )
+    expect(result.resolution).toBe('unmatched')
+    expect(result.part).toBeNull()
+  })
+
+  it('reports an ambiguous handle join as unmatched', () => {
+    const result = resolveNodePart(
+      nodeOf('Solid3D#4B0', { handles: ['499', '4B0'] }),
+      contextOf({
+        snapshot: snapshotOf([rowOf({ name: 'A' }), rowOf({ name: 'B' })]),
+      }),
+    )
+    expect(result.resolution).toBe('unmatched')
+    expect(result.part).toBeNull()
+  })
+
+  it('lets a manual link outrank the native identity', () => {
     const linked = candidateOf('X-1', 'X-1')
     const node = nodeOf('Solid3D#4B0', {
       nodeKey: 'Solid3D#4B0#1',
@@ -784,7 +919,7 @@ describe('resolveNodePart', () => {
     expect(result.bomRow).toBeUndefined()
   })
 
-  it('lets a recorded "not a part" outrank the row too', () => {
+  it('lets a recorded "not a part" outrank the native identity', () => {
     const node = nodeOf('Solid3D#4B0', {
       nodeKey: 'Solid3D#4B0#1',
       handles: ['499'],
@@ -810,39 +945,37 @@ describe('resolveNodePart', () => {
     expect(result.part).toBeNull()
   })
 
-  it('keeps the name matcher when the item has no snapshot', () => {
-    const candidate = candidateOf('10271', '10271')
+  it('keeps the name and path matcher when the item has no snapshot', () => {
+    // A STEP/OCCT or legacy GLB leaf: there is no chain/row identity, so the
+    // name and the instance path are all the identity the model offers.
     const auto = resolveNodePart(
       nodeOf('10271', { handles: ['499'], path: ['ASSY'] }),
-      contextOf({ candidates: [candidate] }),
+      contextOf({ candidates: [candidateOf('10271', '10271')] }),
     )
     expect(auto.resolution).toBe('auto')
     expect(auto.part).toMatchObject({ itemNumber: '10271' })
 
-    const unmatched = resolveNodePart(
-      nodeOf('Solid3D#4B0'),
-      contextOf({ candidates: [candidate] }),
-    )
-    expect(unmatched.resolution).toBe('unmatched')
-    expect(unmatched.part).toBeNull()
-  })
-
-  it('ignores the snapshot for nodes without handle chains', () => {
-    const result = resolveNodePart(
-      nodeOf('SOLID'),
-      contextOf({ snapshot: snapshotOf([rowOf({ name: 'LOCAL-1' })]) }),
-    )
-    expect(result.resolution).toBe('unmatched')
-  })
-
-  it('does not coerce an ambiguous row into a virtual part', () => {
-    const result = resolveNodePart(
-      nodeOf('Solid3D#4B0', { handles: ['499', '4B0'] }),
+    // The path fallback still applies for a handle-less model.
+    const inPath = resolveNodePart(
+      nodeOf('Tube', { path: ['PUC-1411 Handle Loop, DOM Tube, Bent'] }),
       contextOf({
-        snapshot: snapshotOf([rowOf({ name: 'A' }), rowOf({ name: 'B' })]),
+        candidates: [candidateOf('PUC-1411', 'Handle Loop, DOM Tube, Bent')],
       }),
     )
-    expect(result.resolution).toBe('unmatched')
-    expect(result.part).toBeNull()
+    expect(inPath.resolution).toBe('auto')
+    expect(inPath.part).toMatchObject({ itemNumber: 'PUC-1411' })
+
+    // An ambiguous name still resolves to no part.
+    const ambiguous = resolveNodePart(
+      nodeOf('Bracket'),
+      contextOf({
+        candidates: [
+          candidateOf('PN-1', 'Bracket'),
+          candidateOf('PN-2', 'Bracket'),
+        ],
+      }),
+    )
+    expect(ambiguous.resolution).toBe('unmatched')
+    expect(ambiguous.part).toBeNull()
   })
 })

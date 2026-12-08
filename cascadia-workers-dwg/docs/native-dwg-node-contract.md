@@ -285,12 +285,15 @@ category `cad_model`, latest version):
 
 - **Storage without migration:** normal `vault_files` row; nothing new in the schema (fallback if an extra
   file cannot be uploaded: `vault_files.metadata` jsonb on the DWG row).
-- **Resolve at read (recommended):** `CadModelNodeService.listNodes` already recomputes name matches on
-  every read; handle join follows the same rule — read the item's latest snapshot, build
-  `chain → row → BOM candidate` from the assembly's BOM candidates, resolve each manifest node whose
-  `handles` chain matches. Order: **manual > handle > name(auto) > unmatched**. No writes/migration; BOM
-  edits are picked up next read. (Optional later materialisation into `cad_model_node_links` keyed by
-  `(assemblyMasterId,nodeKey)` if performance requires it.)
+- **Resolve at read (recommended):** `CadModelNodeService.listNodes` recomputes the identity on
+  every read — read the item's latest snapshot and resolve each manifest node by its DWG `handles`
+  chain. A native DWG model (snapshot present) has exactly two identity steps: the chain joins the
+  node to a snapshot row, and that row's exact `itemNumber` joins the row to at most one BOM
+  candidate. Order: **manual > handle > bom > unmatched** for a native model, with **no name
+  fallback** (a name is a display label); a handle-less model (no snapshot: STEP/OCCT, legacy GLB)
+  keeps **manual > name(auto) > unmatched**. No writes/migration; BOM edits are picked up next read.
+  (Optional later materialisation into `cad_model_node_links` keyed by `(assemblyMasterId,nodeKey)`
+  if performance requires it.)
 - **`/cad-nodes`** gains optional `handles: string[]`, `resolution: "handle"` and (Phase E)
   `resolution: "bom"` with a row-derived `part` plus the matched row echoed as `bomRow`; absent
   snapshot → current behaviour unchanged (STEP/legacy paths unaffected).
@@ -301,12 +304,13 @@ category `cad_model`, latest version):
   from the PDM item edges, not from BOM child content — the matcher already resolves BOM candidates to any
   depth.
 - **Unmatched rule:** nodes without a row stay visible and selectable, `part:null, resolution:"unmatched"`.
-  Never coerce by count/name.
+  Never coerce by count/name; in particular a native node whose chain joins no row does not fall back to
+  a name match.
 
 ## 8.1 Read-side handle join (Phase C implementation notes)
 
 `CadModelNodeService.listNodes` now resolves native DWG nodes through the
-item's latest BOM structure snapshot before the name matcher:
+item's latest BOM structure snapshot instead of the name matcher:
 
 - **Snapshot lookup:** any vault file on the same item whose lower-cased name
   ends `bom.json` (the server dot-sanitises `10272.dwg.bom.json` to
@@ -322,30 +326,56 @@ item's latest BOM structure snapshot before the name matcher:
   wins; two different rows tying at that depth is ambiguous → unmatched. A row
   joins all nodes whose chains it prefixes, so quantity is naturally
   `row ↔ N instance nodes`.
-- **Row → BOM candidate:** the existing matcher runs on the row's component
-  `name` (then its `number` cell as fallback) against the assembly's existing
-  `bomCandidates`. A row that maps to a candidate resolves to it
-  (`resolution:"handle"`). A row that maps to **no** candidate becomes a
-  **virtual part**: the row itself is the part, at `resolution:"bom"` — see
-  8.1.1.
-- **Resolution order:** manual override > handle > name(auto) > unmatched;
-  `resolution: "handle"` is the Phase C wire value, `resolution: "bom"` the
-  Phase E one, `handles` is echoed on each node (`CadModelNode`), and
-  `excluded`/`manual` still outrank the join.
+- **Row → BOM candidate — exact item number only:** `matchSnapshotRow` compares
+  the row's `itemNumber` (normalised with `normalizeCadName`, the same
+  normalisation as the candidates' `normalizedNumber`) against the assembly's
+  existing `bomCandidates`. Exactly one match resolves the row to that
+  candidate (`resolution:"handle"`). No `itemNumber`, no matching candidate, or
+  **more than one** candidate with that number all resolve to null, and the row
+  becomes a **virtual part** at `resolution:"bom"` — see 8.1.1. The row's
+  `name` and `number` cells are display cells and are never compared to
+  candidates on this path.
+- **Resolution order:** manual override > handle > bom > unmatched for a native
+  DWG model (snapshot present); manual override > name(auto) > unmatched for a
+  handle-less model (no snapshot). `resolution: "handle"` is the Phase C wire
+  value, `resolution: "bom"` the Phase E one, `handles` is echoed on each node
+  (`CadModelNode`), and `excluded`/`manual` outrank both paths.
 - Tests: monorepo `cascadia-commons/src/vault/cad-nodes-handles.test.ts` (parser
-  tolerance, normalisation, prefix join, longest-prefix, ambiguity) now also
-  covers the virtual-part matrix (8.1.1): a joined row with no candidate ->
-  `bom` + row-derived part + echo, a joined row that names a candidate ->
-  `handle`, manual/excluded precedence, absent or ambiguous snapshot unchanged.
-  The rules were extracted from the service into `resolveNodePart` so they run
-  without a database; DB-backed integration tests still need the repository's
-  isolated test database (`TEST_DATABASE_URL`).
+  tolerance, normalisation, prefix join, longest-prefix, ambiguity) covers the
+  virtual-part matrix (8.1.1): a joined row with no candidate or no item number
+  -> `bom` + row-derived part + echo, a joined row whose exact item number
+  matches exactly one candidate -> `handle`, an item number matching two
+  candidates -> `bom` row (never a coin flip), a native node whose chain joins
+  no row or a node without handles -> `unmatched` without any name fallback,
+  manual/excluded precedence, and the unchanged name/path matcher for a model
+  with no snapshot. The rules were extracted from the service into
+  `resolveNodePart` so they run without a database; DB-backed integration tests
+  still need the repository's isolated test database (`TEST_DATABASE_URL`).
 
 ### 8.1.1 Row-derived virtual parts (Phase E)
 
 The native DWG BOM snapshot carries rows the PDM has no item for: a local
 solid's row, a subassembly whose item was never linked. Phase C left the nodes
 of such a row `unmatched`; Phase E makes the row itself the part.
+
+**Identity rule (matching tightened, 2026-12-08).** A native DWG model is one
+whose BOM structure snapshot exists. On that path a node is only ever a PDM item
+through unique identity: the DWG handle chain joins the node to one snapshot
+row, and that row's **exact item number** joins the row to at most one BOM
+candidate. Names are display labels and are not used to match. Concretely:
+
+- chain joins a row and the row's `itemNumber` normalises to exactly one
+  candidate -> `handle`;
+- chain joins a row but the row has no `itemNumber`, no candidate matches it, or
+  more than one candidate matches it -> `bom`, the row itself (its own virtual
+  identity) — never a name-guessed item, and never a coin flip;
+- chain joins no row, or the node has no chain -> `unmatched`. There is no name
+  fallback for a native node: the drawing has already had its say, and a label
+  cannot turn an absent/ambiguous identity into a confident one.
+
+Name matching survives only for handle-less models (STEP/OCCT and GLBs written
+without a DWG BOM snapshot), which have no unique identity to offer; that path
+yields `auto` and is unchanged.
 
 - **Wire shape:** `resolution: "bom"`; `part: { kind: "bomRow", name, displayName, number,
   quantity?, rowKey?, class?, cadLine?, source?, properties?, itemNumber?, itemName? }` — no
@@ -376,7 +406,8 @@ of such a row `unmatched`; Phase E makes the row itself the part.
       to the row name.
     - `class:"library"`: the PDM `itemNumber`, then `itemName`, then the row name. Displaying the
       PDM identity does **not** create a link: the row still resolves to `bom` (no item id on the
-      wire) unless the existing matcher already resolves it to a `handle` candidate.
+      wire) unless its exact `itemNumber` normalises to exactly one candidate, in which case the
+      node is `handle`. The label is a label; the link is only ever the identity match.
     - `class:"xref"`, a missing class, or any unknown class: the row's own name (then number) as
       before — 10272's xref rows are item numbers (`10271`, `10292`, …), and an old snapshot is not
       guessed at.
@@ -404,14 +435,18 @@ of such a row `unmatched`; Phase E makes the row itself the part.
   - `displayName` is a display label only: `rowKey`/`number`/`quantity` stay the row identity and
     the tree's uniform-merge key stays the row key, so two BOM lines that happen to display the
     same designation remain two rows.
-- **Rule order (unchanged):** manual > handle > name(auto) > unmatched, with
-  the virtual part inside the handle step: a joined row resolves to its BOM
-  candidate as `handle` when the matcher finds one, and to `bom` when it finds
-  none. A recorded `manual` link overrides a `bom` node exactly as it overrides
-  any other; a recorded `excluded` still wins over the row.
+- **Rule order:** manual > handle > bom > unmatched for a native DWG model; the
+  virtual part is the fallback inside the join step — a joined row resolves to
+  one BOM candidate as `handle` only when its exact item number matches exactly
+  one, and to `bom` otherwise. A recorded `manual` link overrides a `bom` node
+  exactly as it overrides any other; a recorded `excluded` still wins over the
+  row. Handle-less models keep manual > name(auto) > unmatched.
 - **Unchanged surfaces:** STEP/OCCT models have no `handles`, so no snapshot is
-  read and their `auto`/`unmatched` behaviour is what it was; a node whose chain
-  joins no row still reports `unmatched` with `part: null`.
+  read and their `auto`/`unmatched` behaviour is what it was (the name/path
+  matcher is their identity). For a native model a node whose chain joins no row
+  reports `unmatched` with `part: null` and is never name-matched; the ambiguous
+  cases (no row, ambiguous chain, no/duplicate item number) stay visible as
+  such rather than becoming a confidently wrong item.
 - **Viewer behaviour (Phase E, labels since the row-identity change):** the part
   tree shows a virtual part by its row-derived `displayName` (a designation such
   as `SHS80x80x4-L3500`, or the PDM item name/number of a library row) with its

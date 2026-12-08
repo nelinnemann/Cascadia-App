@@ -55,9 +55,17 @@ const snapshotCache = new Map<string, BomSnapshot | null>()
  * `write_structured_glb` in the CAD converter). That name is whatever the CAD
  * called the part â€” `TDJ-25-1042.SLDPRT`, `Base Bracket`, `bracket_v2` â€” which
  * is a description, not an identity. Turning it into one is this service's
- * whole job, and it does that two ways: by matching names against the
- * assembly's own BOM, and by honoring the corrections people record when the
- * matching gets it wrong.
+ * whole job, and the identity it may use depends on the model:
+ *
+ * - a **native DWG model** has a BOM structure snapshot beside the drawing, and
+ *   its nodes carry DWG handle chains. There the only proofs are the chain
+ *   (which joins the node to a BOM row) and that row's exact item number (which
+ *   joins the row to at most one PDM item). A node with no joining row is
+ *   unmatched; it is not name-matched, because the drawing has already said
+ *   what the geometry is and a label cannot improve on that.
+ * - a **handle-less model** (STEP/OCCT, or a GLB written without a snapshot)
+ *   has no chain to join, so the name/path matcher is all the identity on offer
+ *   and yields `auto`.
  *
  * Matching runs on every read rather than being saved. It costs a string
  * compare per BOM child, and recomputing keeps a model current with a BOM that
@@ -96,6 +104,9 @@ export class CadModelNodeService {
     const [candidates, overrides, snapshot] = await Promise.all([
       this.bomCandidates(file.itemId, context.branchId),
       this.overridesFor(assemblyMasterId),
+      // A snapshot is what makes this read a native DWG identity read. It is
+      // only looked for when the manifest actually carries handle chains; a
+      // handle-less GLB keeps the name matcher and never pays for the read.
       manifest.some((entry) => (entry.handles?.length ?? 0) > 0)
         ? this.bomSnapshotFor(file.itemId)
         : Promise.resolve(null),
@@ -302,11 +313,12 @@ export class CadModelNodeService {
    * The item's latest BOM structure snapshot, parsed, or null.
    *
    * The connector uploads `<dwg>_bom.json` beside the drawing (the server
-   * dot-sanitises the name, hence the loose suffix test). Reading it is an
-   * enhancement: any failure answers null and the caller keeps the name
-   * matcher, so a STEP model or a drawing without a snapshot behaves exactly
-   * as before. Parsed snapshots are cached by file identity + content hash;
-   * nothing is written back.
+   * dot-sanitises the name, hence the loose suffix test). A non-null snapshot
+   * switches the read to native DWG identity (handle chain + row's exact item
+   * number); null means the model is treated as handle-less and keeps the name
+   * matcher, so a STEP model or a drawing without a snapshot behaves exactly as
+   * it did before. Any failure answers null. Parsed snapshots are cached by
+   * file identity + content hash; nothing is written back.
    */
   private static async bomSnapshotFor(
     itemId: string,

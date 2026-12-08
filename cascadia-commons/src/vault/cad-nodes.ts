@@ -80,7 +80,13 @@ export interface CadModelNodeBomRowPart {
    * `Type`, `Material`, … Empty when the row mapped to no line.
    */
   properties?: Record<string, string>
-  /** PDM item number the row resolved to (library and resolved xref rows). */
+  /**
+   * The PDM item number the connector resolved the row to (library and
+   * resolved xref rows). Displayed as the row's label, not a link: a row only
+   * becomes a `handle` part when this number normalises to exactly one BOM
+   * candidate (see `matchSnapshotRow`). Without the match the row stays a
+   * virtual part, so the label never implies a link the identity did not prove.
+   */
   itemNumber?: string
   /** PDM item name the row resolved to, when the connector could look it up. */
   itemName?: string
@@ -118,8 +124,11 @@ export interface CadModelNode {
   path: Array<string>
   /**
    * DWG handle chain for native DWG node trees: the top-level entity handle
-   * first, the leaf's own handle last (uppercase hex, no `0x`). Absent on
-   * STEP/OCCT manifests and on GLBs written before Phase B2.
+   * first, the leaf's own handle last (uppercase hex, no `0x`). This chain is
+   * the node's geometric identity — with the snapshot row it joins, it is the
+   * whole proof a native DWG node offers (name is a display label). Absent on
+   * STEP/OCCT manifests and on GLBs written before Phase B2; those models keep
+   * the name/path matcher.
    */
   handles?: Array<string>
   polygonCount?: number
@@ -132,10 +141,15 @@ export interface CadModelNode {
   bomRow?: CadModelNodeBomRowEcho
   /**
    * How `part` was arrived at. `manual` and `excluded` are recorded decisions
-   * the matcher cannot overrule; `handle` is a deterministic join through the
-   * drawing's BOM handle snapshot; `bom` is that same join finding a row with
-   * no PLM candidate, so the row itself becomes the virtual part; `auto` is
-   * this read's own name guess.
+   * the matcher cannot overrule. For a native DWG model — one with a BOM
+   * snapshot — `handle` is the deterministic join of the node's DWG handle
+   * chain to a BOM row whose exact item number resolves to one BOM candidate,
+   * and `bom` is that same join finding no proven candidate, so the row itself
+   * becomes the virtual part. A native node with no joining row, or with no
+   * handle chain, is `unmatched`: there is deliberately no name fallback,
+   * because a name is not unique identity. `auto` is the name/path guess, which
+   * now exists only for handle-less models (STEP/OCCT and GLBs without a DWG
+   * BOM snapshot), the one case with no unique identity to offer.
    */
   resolution: 'auto' | 'manual' | 'excluded' | 'unmatched' | 'handle' | 'bom'
 }
@@ -155,6 +169,12 @@ export interface BomSnapshotRow {
   source?: string
   /** CAD line properties (`Size`, `Length`, `LengthUnit`, …), strings only. */
   properties?: Record<string, string>
+  /**
+   * The PDM item number the connector resolved the row to. This is the row's
+   * only identity cell: `matchSnapshotRow` compares it (normalised) to
+   * candidate item numbers, and the row's `name`/`number` are display cells
+   * that never link a native node to an item.
+   */
   itemNumber?: string
   itemName?: string
   /** AcDbFullSubentPath handle chains (uppercase hex, no `0x`). */
@@ -231,8 +251,9 @@ function parseRowProperties(
 
 /**
  * Parse a `*bom.json` snapshot. Returns null for anything that is not a usable
- * schemaVersion 1 document; callers then fall back to name matching, exactly as
- * if the snapshot were absent.
+ * schemaVersion 1 document; a null snapshot means the model has no native DWG
+ * BOM identity, so callers keep the handle-less name-matching path exactly as
+ * if the drawing had no snapshot.
  *
  * The additive row fields (class, the CAD line properties and the resolved PDM
  * item identity) are optional: older snapshots and partially mapped rows keep
@@ -289,6 +310,11 @@ export function parseBomSnapshot(raw: string): BomSnapshot | null {
  * node's handle chain (`["499"]` joins `["499","4B0","2519"]`). The longest
  * matching prefix wins; two different rows tying at that length is ambiguous
  * and resolves to null, never to a guess.
+ *
+ * A null join is the whole answer for a native DWG node: `resolveNodePart`
+ * reports it `unmatched` and does not fall back to a name match. The rule is
+ * asymmetric with the row→item link on purpose — an ambiguous chain cannot say
+ * which row the geometry is, so no row may claim it.
  */
 export function handleJoinRow(
   nodeHandles: Array<string> | undefined,
@@ -460,8 +486,8 @@ export function isProfileOrPipeRow(
  *   item number (then item name, then row name). A library profile/pipe appends
  *   its lengths too; a bolt/washer/nut keeps its plain item number, which
  *   already carries the length. Displaying the identity does not create a link:
- *   the row still resolves to `bom` unless the existing matcher already found a
- *   candidate.
+ *   the row still resolves to `bom` unless its exact `itemNumber` normalises to
+ *   exactly one candidate (see `matchSnapshotRow`).
  * - `xref`, or a snapshot that predates the class field: the row's own name, as
  *   before. An unknown class is not guessed at either.
  *
@@ -668,6 +694,13 @@ function escapeRegExp(value: string): string {
  * The BOM child a node name refers to, or null when nothing does â€” or when
  * more than one thing does.
  *
+ * Only a **handle-less** model reaches this matcher: STEP/OCCT and any GLB
+ * written without a DWG BOM snapshot. Those models carry no chain and no row,
+ * so a name is all the identity on offer. A native DWG node is resolved by its
+ * handle chain plus the joined row's exact item number and never by name (see
+ * `resolveNodePart`), because two parts can share a label and the geometry does
+ * not say which one it is.
+ *
  * Tried in descending order of how much a match proves: an item number is a
  * near-certain identity, a name a likely one, and an item number appearing as
  * a whole token inside a longer CAD name (`TDJ-25-1042_rev_b`) a plausible
@@ -707,6 +740,8 @@ export function matchNode(
 
 /**
  * The BOM child a node stands for, considering the instance path it sits at.
+ * Like `matchNode`, this is the handle-less path: a native DWG node with a BOM
+ * snapshot is never resolved by the path either.
  *
  * `matchNode` alone is enough only when the exporter names the leaf after the
  * part, which SolidWorks does and FreeCAD does not: FreeCAD names the *solid*,
@@ -757,7 +792,14 @@ export interface CadModelNodeResolutionContext {
   candidates: Array<MatchCandidate>
   /** Recorded decisions for this assembly; `null` records "not a part". */
   overrides: Map<string, string | null>
-  /** The item's BOM structure snapshot, or null when it has none. */
+  /**
+   * The item's BOM structure snapshot, or null when it has none.
+   *
+   * This is the model's identity switch: non-null means a native DWG model,
+   * where only the DWG handle chain and the joined row's exact item number may
+   * resolve a node. Null (STEP/OCCT, or a GLB without a snapshot) keeps the
+   * handle-less name/path matcher.
+   */
   snapshot: BomSnapshot | null
   /** `candidates` by master id, so an override is one lookup and not a scan. */
   byMaster: Map<string, MatchCandidate>
@@ -792,7 +834,25 @@ export function createNodeResolutionContext(input: {
 
 /**
  * What a node is, in the order the reader trusts its answers:
- * manual/excluded > handle join > name match > unmatched.
+ * manual/excluded > handle join > name match (handle-less only) > unmatched.
+ *
+ * Which identity the reader may use depends on the model. A **native DWG
+ * model** is one whose BOM snapshot exists (`context.snapshot !== null`); for
+ * it the only proofs are the DWG handle chain and the joined row's exact PDM
+ * item number:
+ *
+ * - a node with a chain that joins a row whose `itemNumber` resolves to
+ *   exactly one candidate is `handle`;
+ * - the same join with no item number (or none that resolves to exactly one
+ *   candidate) is `bom` — the row is the part, its own virtual identity;
+ * - a chain that joins no row, an ambiguous join, or a node with no chain is
+ *   `unmatched`. It never falls through to the name matcher: a name is a
+ *   display label, not unique identity, and a name-matched node would be a
+ *   confident answer to a question the drawing did not answer.
+ *
+ * A model with **no snapshot** (STEP/OCCT, a GLB written without a DWG BOM
+ * snapshot) has no unique identity to offer, so the name/path matcher still
+ * applies there and yields `auto`. `manual` and `excluded` outrank both paths.
  *
  * Extracted from `CadModelNodeService` so the rule - including the virtual
  * part a row becomes when no candidate answers to it - is testable as
@@ -819,16 +879,25 @@ export function resolveNodePart(
   }
 
   const handles = node.handles
-  if (context.snapshot && handles && handles.length > 0) {
-    const row = handleJoinRow(handles, context.snapshot.rows)
-    if (row) {
-      const matched = matchSnapshotRow(row, context.candidates)
-      if (matched) return { part: toNodePart(matched), resolution: 'handle' }
-      // The drawing's BOM names a row the PDM does not; the row is the part.
-      return { ...bomRowPart(row), resolution: 'bom' }
+  if (context.snapshot) {
+    // Native DWG model: only the handle chain joins a row, and only the row's
+    // exact item number links that row to a PDM item. Names were deliberately
+    // removed from this path; an unmatched node is the honest answer.
+    if (!handles || handles.length === 0) {
+      return { part: null, resolution: 'unmatched' }
     }
+    const row = handleJoinRow(handles, context.snapshot.rows)
+    if (!row) return { part: null, resolution: 'unmatched' }
+
+    const matched = matchSnapshotRow(row, context.candidates)
+    if (matched) return { part: toNodePart(matched), resolution: 'handle' }
+    // The drawing's BOM has a row the PDM does not prove by exact item number;
+    // the row is the part, never a name-guessed item behind it.
+    return { ...bomRowPart(row), resolution: 'bom' }
   }
 
+  // Handle-less model (STEP/OCCT, or a GLB without a DWG BOM snapshot): there
+  // is no chain to join, so the name/path matcher is all the identity offered.
   const matched = matchNodeInPath(node.path, node.name, context.candidates)
   return matched
     ? { part: toNodePart(matched), resolution: 'auto' }
@@ -853,16 +922,35 @@ export function toNodePart(candidate: MatchCandidate): CadModelNodeCandidate {
 }
 
 /**
- * The BOM candidate a snapshot row stands for: the row's component name first
- * (the BOM calculator's `Name`/`Component` cell, e.g. `10271`), then its row
- * number cell as the same matcher's fallback. Ambiguity resolves to null, so a
- * handle row never becomes a confident wrong part.
+ * The BOM candidate a snapshot row proves, by **exact item number only**.
+ *
+ * The row's `itemNumber` is the connector's own resolution of the CAD
+ * component to an item (a STD-LIB block record, or a resolved xref), so it is
+ * the only row cell that carries item identity. It is normalised exactly as a
+ * candidate's `normalizedNumber` is (`normalizeCadName`), and exactly one
+ * candidate must match:
+ *
+ * - zero candidates: the PDM does not carry that item;
+ * - more than one: the item number is duplicated in the BOM (the `10217`
+ *   situation, where duplicate item rows would otherwise pick a coin-flip);
+ * - an empty or normalisation-empty number: nothing to compare.
+ *
+ * The last three all resolve to null, and the caller then shows the row itself
+ * (`resolution:"bom"`). The row's `name` and `number` are display cells and are
+ * never compared here: name matching is what this rule removed from the native
+ * DWG path, because one label can describe two different parts while the
+ * drawing's row is one concrete entity.
  */
 function matchSnapshotRow(
   row: BomSnapshotRow,
   candidates: Array<MatchCandidate>,
 ): MatchCandidate | null {
-  const byName = row.name ? matchNode(row.name, candidates) : null
-  if (byName) return byName
-  return row.number ? matchNode(row.number, candidates) : null
+  const itemNumber = row.itemNumber?.trim() ?? ''
+  if (itemNumber === '') return null
+  const normalized = normalizeCadName(itemNumber)
+  if (normalized === '') return null
+  const hits = candidates.filter(
+    (candidate) => candidate.normalizedNumber === normalized,
+  )
+  return hits.length === 1 ? (hits[0] ?? null) : null
 }
