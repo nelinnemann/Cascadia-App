@@ -1,17 +1,16 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import {
-  handleJoinRow,
-  matchNode,
-  matchNodeInPath,
+  createNodeResolutionContext,
   parseBomSnapshot,
+  resolveNodePart,
   toMatchCandidate,
+  toNodePart,
 } from '@cascadia/commons/vault/cad-nodes'
 import type {
   BomSnapshot,
-  BomSnapshotRow,
   CadModelNode,
   CadModelNodeCandidate,
   MatchCandidate,
@@ -102,73 +101,29 @@ export class CadModelNodeService {
         : Promise.resolve(null),
     ])
 
-    const byMaster = new Map(candidates.map((c) => [c.masterId, c]))
+    const resolution = createNodeResolutionContext({
+      candidates,
+      overrides,
+      snapshot,
+    })
 
-    const nodes = manifest.map((entry): CadModelNode => {
-      const base = {
+    const nodes = manifest.map(
+      (entry): CadModelNode => ({
         nodeKey: entry.nodeKey,
         name: entry.name,
         path: entry.path,
-        ...(entry.handles && entry.handles.length > 0 ? { handles: entry.handles } : {}),
+        ...(entry.handles && entry.handles.length > 0
+          ? { handles: entry.handles }
+          : {}),
         polygonCount: entry.polygonCount,
-      }
-
-      if (overrides.has(entry.nodeKey)) {
-        const overriddenMaster = overrides.get(entry.nodeKey) ?? null
-
-        // A recorded "not a part" is a decision, and outranks any name match.
-        if (overriddenMaster === null) {
-          return { ...base, part: null, resolution: 'excluded' }
-        }
-
-        const linked = byMaster.get(overriddenMaster)
-        if (linked) {
-          return { ...base, part: toPart(linked), resolution: 'manual' }
-        }
-
-        // The override names a part this assembly's BOM no longer carries.
-        // Reported as unmatched rather than resolved anyway, so the model
-        // cannot claim a structure the BOM contradicts â€” and the row is left
-        // alone, so the link returns if the part does.
-        return { ...base, part: null, resolution: 'unmatched' }
-      }
-
-      if (snapshot && entry.handles && entry.handles.length > 0) {
-        const row = handleJoinRow(entry.handles, snapshot.rows)
-        if (row) {
-          const byHandle = matchSnapshotRow(row, candidates)
-          return byHandle
-            ? { ...base, part: toPart(byHandle), resolution: 'handle' }
-            : {
-                ...base,
-                part: {
-                  kind: 'bomRow',
-                  name: row.name,
-                  number: row.number,
-                  ...(row.quantity !== undefined ? { quantity: row.quantity } : {}),
-                  ...(row.rowKey !== undefined ? { rowKey: row.rowKey } : {}),
-                },
-                bomRow: {
-                  rowKey: row.rowKey,
-                  number: row.number,
-                  name: row.name,
-                  quantity: row.quantity,
-                },
-                resolution: 'bom',
-              }
-        }
-      }
-
-      const matched = matchNodeInPath(entry.path, entry.name, candidates)
-      return matched
-        ? { ...base, part: toPart(matched), resolution: 'auto' }
-        : { ...base, part: null, resolution: 'unmatched' }
-    })
+        ...resolveNodePart(entry, resolution),
+      }),
+    )
 
     return {
       assemblyItemId: file.itemId,
       nodes,
-      candidates: candidates.map(toPart),
+      candidates: candidates.map(toNodePart),
     }
   }
 
@@ -414,34 +369,3 @@ export class CadModelNodeService {
   }
 }
 
-/**
- * A candidate as the wire carries it: its identity, without the normalized
- * strings the matcher compares on. Those are an implementation detail of
- * matching and would only invite a client to match on its own.
- */
-function toPart(candidate: MatchCandidate): CadModelNodeCandidate {
-  return {
-    itemId: candidate.itemId,
-    masterId: candidate.masterId,
-    itemNumber: candidate.itemNumber,
-    name: candidate.name,
-    itemType: candidate.itemType,
-    revision: candidate.revision,
-    state: candidate.state,
-  }
-}
-
-/**
- * The BOM candidate a snapshot row stands for: the row's component name first
- * (the BOM calculator's `Name`/`Component` cell, e.g. `10271`), then its row
- * number cell as the same matcher's fallback. Ambiguity resolves to null, so a
- * handle row never becomes a confident wrong part.
- */
-function matchSnapshotRow(
-  row: BomSnapshotRow,
-  candidates: Array<MatchCandidate>,
-): MatchCandidate | null {
-  const byName = row.name ? matchNode(row.name, candidates) : null
-  if (byName) return byName
-  return row.number ? matchNode(row.number, candidates) : null
-}

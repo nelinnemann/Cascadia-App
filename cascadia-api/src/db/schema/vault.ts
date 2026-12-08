@@ -95,6 +95,13 @@ export const vaultFiles = pgTable(
         name: string
         /** Instance path from the assembly root down to this part. */
         path: Array<string>
+        /**
+         * DWG handle chain for native DWG node trees: the top-level entity
+         * handle first, the leaf's own handle last (uppercase hex, no `0x`).
+         * Absent on STEP/OCCT manifests and on GLBs written before Phase B2;
+         * the read-side handle join only runs for entries that carry it.
+         */
+        handles?: Array<string>
         polygonCount?: number
       }>
     }>(),

@@ -35,14 +35,30 @@ export interface CadModelNodeCandidate {
   state: string
 }
 
-/** One selectable part of an assembly model, resolved as far as it can be. */
-/** A virtual part derived from a BOM snapshot row (no PDM item behind it). */
+/**
+ * A virtual part: a BOM snapshot row of the drawing itself, with no PLM item
+ * behind it.
+ *
+ * Native DWG structure carries rows the PDM does not know - a local solid the
+ * assembly's own BOM lists, a subassembly whose item was never linked. The
+ * geometry is real and selectable, so it is shown as a part; but no item id,
+ * master id or revision is invented for it, and the `kind` tag is what lets a
+ * reader tell it from a `CadModelNodeCandidate` without guessing.
+ */
 export interface CadModelNodeBomRowPart {
   kind: 'bomRow'
   name: string
   number: string
   quantity?: string
   rowKey?: string
+}
+
+/** The snapshot row a virtual part was derived from, echoed for the viewer. */
+export interface CadModelNodeBomRowEcho {
+  rowKey?: string
+  number: string
+  name: string
+  quantity?: string
 }
 
 /** One selectable part of an assembly model, resolved as far as it can be. */
@@ -66,16 +82,13 @@ export interface CadModelNode {
    * The matched snapshot row when it produced a virtual part (resolution
    * `bom`): the row's identity is echoed so the UI can show number/quantity.
    */
-  bomRow?: {
-    rowKey?: string
-    number: string
-    name: string
-    quantity?: string
-  }
+  bomRow?: CadModelNodeBomRowEcho
   /**
    * How `part` was arrived at. `manual` and `excluded` are recorded decisions
    * the matcher cannot overrule; `handle` is a deterministic join through the
-   * drawing's BOM handle snapshot; `auto` is this read's own name guess.
+   * drawing's BOM handle snapshot; `bom` is that same join finding a row with
+   * no PLM candidate, so the row itself becomes the virtual part; `auto` is
+   * this read's own name guess.
    */
   resolution: 'auto' | 'manual' | 'excluded' | 'unmatched' | 'handle' | 'bom'
 }
@@ -201,6 +214,37 @@ export function handleJoinRow(
     }
   }
   return ambiguous ? null : best
+}
+
+/**
+ * The virtual part a joined snapshot row becomes when no BOM candidate answers
+ * to it.
+ *
+ * The row's own cells are the whole identity: it has no item id, master id or
+ * revision because it is not a PLM item, and inventing one would put geometry
+ * behind a link that leads nowhere. `bomRow` repeats the same cells under the
+ * names the viewer renders, so a client can show a virtual part without
+ * re-reading the snapshot.
+ */
+export function bomRowPart(row: BomSnapshotRow): {
+  part: CadModelNodeBomRowPart
+  bomRow: CadModelNodeBomRowEcho
+} {
+  return {
+    part: {
+      kind: 'bomRow',
+      name: row.name,
+      number: row.number,
+      ...(row.quantity !== undefined ? { quantity: row.quantity } : {}),
+      ...(row.rowKey !== undefined ? { rowKey: row.rowKey } : {}),
+    },
+    bomRow: {
+      rowKey: row.rowKey,
+      number: row.number,
+      name: row.name,
+      quantity: row.quantity,
+    },
+  }
 }
 
 /**
@@ -393,4 +437,131 @@ export function matchNodeInPath(
   }
 
   return null
+}
+
+/** How a node's part was arrived at. Mirrors `CadModelNode.resolution`. */
+export type CadModelNodeResolution = CadModelNode['resolution']
+
+/** The manifest fields that resolving one node needs. */
+export interface CadModelNodeSource {
+  nodeKey: string
+  name: string
+  path: Array<string>
+  handles?: Array<string>
+}
+
+/** What resolving the nodes of one assembly consults, built once per read. */
+export interface CadModelNodeResolutionContext {
+  /** The assembly's BOM children, flattened to any depth. */
+  candidates: Array<MatchCandidate>
+  /** Recorded decisions for this assembly; `null` records "not a part". */
+  overrides: Map<string, string | null>
+  /** The item's BOM structure snapshot, or null when it has none. */
+  snapshot: BomSnapshot | null
+  /** `candidates` by master id, so an override is one lookup and not a scan. */
+  byMaster: Map<string, MatchCandidate>
+}
+
+/** What one node is, and the row identity when it is a virtual part. */
+export interface CadModelNodePartResolution {
+  part: CadModelNodeCandidate | CadModelNodeBomRowPart | null
+  bomRow?: CadModelNodeBomRowEcho
+  resolution: CadModelNodeResolution
+}
+
+/**
+ * Build the context every node of one read resolves against.
+ *
+ * `byMaster` is derived here rather than per node so a manifest with hundreds
+ * of parts stays linear; `candidates` is deduplicated by master id upstream, so
+ * the map cannot drop a part the array carries.
+ */
+export function createNodeResolutionContext(input: {
+  candidates: Array<MatchCandidate>
+  overrides: Map<string, string | null>
+  snapshot: BomSnapshot | null
+}): CadModelNodeResolutionContext {
+  return {
+    ...input,
+    byMaster: new Map(
+      input.candidates.map((candidate) => [candidate.masterId, candidate]),
+    ),
+  }
+}
+
+/**
+ * What a node is, in the order the reader trusts its answers:
+ * manual/excluded > handle join > name match > unmatched.
+ *
+ * Extracted from `CadModelNodeService` so the rule - including the virtual
+ * part a row becomes when no candidate answers to it - is testable as
+ * arithmetic rather than against a seeded assembly. The service supplies the
+ * database-backed inputs; nothing here reads or writes a database.
+ */
+export function resolveNodePart(
+  node: CadModelNodeSource,
+  context: CadModelNodeResolutionContext,
+): CadModelNodePartResolution {
+  if (context.overrides.has(node.nodeKey)) {
+    const overriddenMaster = context.overrides.get(node.nodeKey) ?? null
+
+    // A recorded "not a part" is a decision, and outranks any join.
+    if (overriddenMaster === null) return { part: null, resolution: 'excluded' }
+
+    const linked = context.byMaster.get(overriddenMaster)
+    // An override naming a part this assembly's BOM no longer carries is
+    // reported unmatched rather than resolved anyway, so the read cannot
+    // claim a structure the BOM contradicts.
+    return linked
+      ? { part: toNodePart(linked), resolution: 'manual' }
+      : { part: null, resolution: 'unmatched' }
+  }
+
+  const handles = node.handles
+  if (context.snapshot && handles && handles.length > 0) {
+    const row = handleJoinRow(handles, context.snapshot.rows)
+    if (row) {
+      const matched = matchSnapshotRow(row, context.candidates)
+      if (matched) return { part: toNodePart(matched), resolution: 'handle' }
+      // The drawing's BOM names a row the PDM does not; the row is the part.
+      return { ...bomRowPart(row), resolution: 'bom' }
+    }
+  }
+
+  const matched = matchNodeInPath(node.path, node.name, context.candidates)
+  return matched
+    ? { part: toNodePart(matched), resolution: 'auto' }
+    : { part: null, resolution: 'unmatched' }
+}
+
+/**
+ * A candidate as the wire carries it: its identity, without the normalized
+ * strings the matcher compares on. Those are an implementation detail of
+ * matching and would only invite a client to match on its own.
+ */
+export function toNodePart(candidate: MatchCandidate): CadModelNodeCandidate {
+  return {
+    itemId: candidate.itemId,
+    masterId: candidate.masterId,
+    itemNumber: candidate.itemNumber,
+    name: candidate.name,
+    itemType: candidate.itemType,
+    revision: candidate.revision,
+    state: candidate.state,
+  }
+}
+
+/**
+ * The BOM candidate a snapshot row stands for: the row's component name first
+ * (the BOM calculator's `Name`/`Component` cell, e.g. `10271`), then its row
+ * number cell as the same matcher's fallback. Ambiguity resolves to null, so a
+ * handle row never becomes a confident wrong part.
+ */
+function matchSnapshotRow(
+  row: BomSnapshotRow,
+  candidates: Array<MatchCandidate>,
+): MatchCandidate | null {
+  const byName = row.name ? matchNode(row.name, candidates) : null
+  if (byName) return byName
+  return row.number ? matchNode(row.number, candidates) : null
 }
