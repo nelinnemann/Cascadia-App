@@ -3,10 +3,16 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  bomRowDisplayName,
+  bomRowLengthSuffixes,
   bomRowPart,
   createNodeResolutionContext,
   handleJoinRow,
+  isGenericStandardName,
+  isProfileOrPipeRow,
   normalizeHandle,
+  normalizeLengthValue,
+  normalizeSizeDesignation,
   parseBomSnapshot,
   resolveNodePart,
   toMatchCandidate,
@@ -55,6 +61,80 @@ describe('parseBomSnapshot', () => {
     expect(snapshot?.rows).toHaveLength(2)
     expect(snapshot?.rows[1]?.paths).toEqual([['1EC17']])
     expect(snapshot?.dwgFileName).toBe('10272.dwg')
+  })
+
+  it('parses the additive class, CAD line and PDM identity cells', () => {
+    const snapshot = parseBomSnapshot(
+      JSON.stringify({
+        schemaVersion: 1,
+        rows: [
+          {
+            rowKey: 'r5',
+            number: '6',
+            name: 'ISO 657-SQ PIPE',
+            quantity: '6',
+            paths: [['4F1'], ['503']],
+            class: 'local',
+            cadLine: '4',
+            source: 'local',
+            properties: {
+              Size: 'SHS80 X 80 X 4.0',
+              Length: '3500',
+              LengthUnit: 'mm',
+            },
+            itemNumber: null,
+            itemName: null,
+          },
+          {
+            rowKey: 'r1',
+            number: '2',
+            name: '10271',
+            paths: [['499']],
+            class: 'library',
+            properties: {},
+            itemNumber: '10271',
+            itemName: 'Stativ f. 3MW rev2 Cyklon',
+          },
+        ],
+      }),
+    )
+    expect(snapshot?.rows[0]).toMatchObject({
+      class: 'local',
+      cadLine: '4',
+      source: 'local',
+      properties: {
+        Size: 'SHS80 X 80 X 4.0',
+        Length: '3500',
+        LengthUnit: 'mm',
+      },
+    })
+    // Empty item cells and an empty property map are absent, not empty strings.
+    expect(snapshot?.rows[0]?.itemNumber).toBeUndefined()
+    expect(snapshot?.rows[0]?.itemName).toBeUndefined()
+    expect(snapshot?.rows[1]?.itemNumber).toBe('10271')
+    expect(snapshot?.rows[1]?.itemName).toBe('Stativ f. 3MW rev2 Cyklon')
+    expect(snapshot?.rows[1]?.properties).toBeUndefined()
+  })
+
+  it('tolerates malformed additive cells instead of losing the row', () => {
+    const snapshot = parseBomSnapshot(
+      JSON.stringify({
+        schemaVersion: 1,
+        rows: [
+          {
+            name: 'ROW',
+            paths: [['499']],
+            class: 'not-a-class',
+            properties: { Size: 80, Length: null, Material: ' S235JR ' },
+            itemNumber: '',
+          },
+        ],
+      }),
+    )
+    expect(snapshot?.rows).toHaveLength(1)
+    expect(snapshot?.rows[0]?.class).toBeUndefined()
+    expect(snapshot?.rows[0]?.properties).toEqual({ Material: 'S235JR' })
+    expect(snapshot?.rows[0]?.itemNumber).toBeUndefined()
   })
 
   it('tolerates malformed, absent or wrong-version snapshots', () => {
@@ -152,6 +232,370 @@ const contextOf = (input: {
     snapshot: input.snapshot ?? null,
   })
 
+const localRow = (
+  properties: Record<string, string>,
+  extra: Partial<BomSnapshotRow> = {},
+): BomSnapshotRow => ({
+  name: 'ISO 657-SQ PIPE',
+  number: '6',
+  paths: [['4F1']],
+  class: 'local',
+  cadLine: '4',
+  source: 'local',
+  properties,
+  ...extra,
+})
+
+describe('normalizeSizeDesignation', () => {
+  it('normalises the CAD spelling of a section size', () => {
+    expect(normalizeSizeDesignation('SHS80 X 80 X 4.0')).toBe('SHS80x80x4')
+    expect(normalizeSizeDesignation('RHS80 X 40 X 4.0')).toBe('RHS80x40x4')
+    expect(normalizeSizeDesignation('  shs40  x  40x4.0 ')).toBe('SHS40x40x4')
+  })
+
+  it('keeps a real decimal but drops a trailing .0 per dimension', () => {
+    expect(normalizeSizeDesignation('SHS40 X 40 X 3.2')).toBe('SHS40x40x3.2')
+    expect(normalizeSizeDesignation('SHS100 X 100 X 10.0')).toBe('SHS100x100x10')
+  })
+
+  it('folds the multiplication sign and returns blank for no size', () => {
+    expect(normalizeSizeDesignation('SHS80×80×4.0')).toBe('SHS80x80x4')
+    expect(normalizeSizeDesignation('   ')).toBe('')
+    expect(normalizeSizeDesignation(undefined)).toBe('')
+    expect(normalizeSizeDesignation(80)).toBe('')
+  })
+})
+
+describe('normalizeLengthValue', () => {
+  it('strips trailing zero padding from numeric values', () => {
+    expect(normalizeLengthValue('10.000000')).toBe('10')
+    expect(normalizeLengthValue('1928.0')).toBe('1928')
+    expect(normalizeLengthValue('1.50')).toBe('1.5')
+    expect(normalizeLengthValue('3500')).toBe('3500')
+    expect(normalizeLengthValue(' 500 ')).toBe('500')
+  })
+
+  it('refuses a value that is not a number', () => {
+    expect(normalizeLengthValue('L=3500')).toBeNull()
+    expect(normalizeLengthValue('3500 mm')).toBeNull()
+    expect(normalizeLengthValue('')).toBeNull()
+    expect(normalizeLengthValue(3500)).toBeNull()
+  })
+})
+
+describe('isGenericStandardName', () => {
+  it('recognises a bare standard-family designation', () => {
+    for (const name of [
+      'ISO',
+      'ISO 657-SQ PIPE',
+      'EN 10217-7',
+      'DIN 3570',
+      'ANSI B16.5',
+      'ASTM A36',
+      '  ISO 657  ',
+    ]) {
+      expect(isGenericStandardName(name)).toBe(true)
+    }
+  })
+
+  it('does not treat a part name that merely contains a family token as generic', () => {
+    for (const name of [
+      'Isolator-1',
+      'SHS-CF-80x80x4',
+      'Pipe-EN-10217-7-88.9x2',
+      'L-EN-10056-1-80x80x8',
+      '10290',
+      '',
+    ]) {
+      expect(isGenericStandardName(name)).toBe(false)
+    }
+  })
+})
+
+describe('bomRowLengthSuffixes', () => {
+  it('appends the raw millimetre length without a unit', () => {
+    expect(
+      bomRowLengthSuffixes({ Length: '3500', LengthUnit: 'mm' }),
+    ).toEqual(['-L3500'])
+    // A missing unit means the implicit millimetre of the CAD line.
+    expect(bomRowLengthSuffixes({ Length: '1928' })).toEqual(['-L1928'])
+  })
+
+  it('picks up the per-instance ProfileLength of a library profile', () => {
+    expect(bomRowLengthSuffixes({ ProfileLength: '500' })).toEqual(['-L500'])
+    expect(
+      bomRowLengthSuffixes({ ProfileLength: '1000', ProfileLengthUnit: 'mm' }),
+    ).toEqual(['-L1000'])
+  })
+
+  it('appends every distinct length, one suffix per value', () => {
+    expect(
+      bomRowLengthSuffixes({
+        Length: '10.000000',
+        ProfileLength: '500',
+        LengthUnit: 'mm',
+        ProfileLengthUnit: 'mm',
+      }),
+    ).toEqual(['-L10', '-L500'])
+    // The same value under two keys is one suffix, not two.
+    expect(
+      bomRowLengthSuffixes({ Length: '10', ProfileLength: '10.0' }),
+    ).toEqual(['-L10'])
+  })
+
+  it('keeps a non-millimetre unit rather than converting the value', () => {
+    expect(bomRowLengthSuffixes({ Length: '1.928', LengthUnit: 'm' })).toEqual([
+      '-L1.928m',
+    ])
+    expect(bomRowLengthSuffixes({ Length: '76', LengthUnit: 'in' })).toEqual([
+      '-L76in',
+    ])
+  })
+
+  it('never prints a Unit key, a non-numeric value or a missing map', () => {
+    expect(
+      bomRowLengthSuffixes({ LengthUnit: 'mm', ProfileLengthUnit: 'mm' }),
+    ).toEqual([])
+    expect(bomRowLengthSuffixes({ Length: 'L=3500' })).toEqual([])
+    expect(bomRowLengthSuffixes(undefined)).toEqual([])
+  })
+})
+
+describe('isProfileOrPipeRow', () => {
+  it('recognises the per-instance ProfileLength of a library profile', () => {
+    expect(isProfileOrPipeRow({ ProfileLength: '500' })).toBe(true)
+    expect(
+      isProfileOrPipeRow({ ProfileLength: '1000', ProfileLengthUnit: 'mm' }),
+    ).toBe(true)
+  })
+
+  it('recognises the CAD line category Profiles, case-insensitively', () => {
+    expect(isProfileOrPipeRow({ Category: 'Profiles' })).toBe(true)
+    expect(isProfileOrPipeRow({ Category: ' profiles ' })).toBe(true)
+    expect(isProfileOrPipeRow({ Category: 'Piping' })).toBe(false)
+    expect(isProfileOrPipeRow({ Category: 'Fasteners' })).toBe(false)
+  })
+
+  it('is false for a row with no profile sign', () => {
+    expect(isProfileOrPipeRow({ Length: '10', Size: 'M5' })).toBe(false)
+    expect(isProfileOrPipeRow({ Material: 'S235JR' })).toBe(false)
+    expect(isProfileOrPipeRow(undefined)).toBe(false)
+  })
+})
+
+describe('bomRowDisplayName', () => {
+  it('designates a generic local CAD line by size and cut length', () => {
+    // 10271: every row is named `ISO 657-SQ PIPE` or `ISO 657-RECT PIPE`, so
+    // the size is the identity and the length the instance.
+    expect(
+      bomRowDisplayName(
+        localRow({ Size: 'SHS80 X 80 X 4.0', Length: '3500', LengthUnit: 'mm' }),
+      ),
+    ).toBe('SHS80x80x4-L3500')
+    expect(
+      bomRowDisplayName(
+        localRow({
+          Size: 'RHS80 X 40 X 4.0',
+          Length: '1928',
+          LengthUnit: 'mm',
+        }),
+      ),
+    ).toBe('RHS80x40x4-L1928')
+  })
+
+  it('uses the normalised size alone when the row carries no length', () => {
+    expect(
+      bomRowDisplayName(localRow({ Size: 'SHS80 X 80 X 4.0', LengthUnit: 'mm' })),
+    ).toBe('SHS80x80x4')
+  })
+
+  it('keeps a named local part and appends its ProfileLength', () => {
+    // PN-010328: the CAD component names are real part names, not standards.
+    expect(
+      bomRowDisplayName(
+        localRow(
+          {
+            ProfileLength: '500',
+            ProfileLengthUnit: 'mm',
+            Size: '80x80x4',
+            Standard: 'EN 10219',
+          },
+          { name: 'SHS-CF-80x80x4' },
+        ),
+      ),
+    ).toBe('SHS-CF-80x80x4-L500')
+    expect(
+      bomRowDisplayName(
+        localRow(
+          { ProfileLength: '1000', ProfileLengthUnit: 'mm' },
+          { name: 'Pipe-EN-10217-7-88.9x2' },
+        ),
+      ),
+    ).toBe('Pipe-EN-10217-7-88.9x2-L1000')
+    expect(
+      bomRowDisplayName(
+        localRow(
+          { ProfileLength: '1250', ProfileLengthUnit: 'mm' },
+          { name: 'L-EN-10056-1-80x80x8' },
+        ),
+      ),
+    ).toBe('L-EN-10056-1-80x80x8-L1250')
+  })
+
+  it('keeps a named local part with no length as its component name', () => {
+    expect(
+      bomRowDisplayName(
+        localRow(
+          { Size: 'DN80', Standard: 'EN 10253-4' },
+          { name: 'Elbow-EN-10253-4-90-DN80x2' },
+        ),
+      ),
+    ).toBe('Elbow-EN-10253-4-90-DN80x2')
+  })
+
+  it('appends a plain Length only when the row is a profile/pipe', () => {
+    // Category `Profiles` is the second qualification: the CAD line of a
+    // profile whose length key is the plain `Length`.
+    expect(
+      bomRowDisplayName(
+        localRow(
+          { Category: 'Profiles', Length: '500', Size: '80x80x4' },
+          { name: 'SHS-CF-80x80x4' },
+        ),
+      ),
+    ).toBe('SHS-CF-80x80x4-L500')
+    // A piping component with a Length cell is not a cut-to-length row: its
+    // length is already part of its designation and must stay plain.
+    expect(
+      bomRowDisplayName(
+        localRow(
+          { Category: 'Piping', Length: '86', Size: 'DN80' },
+          { name: 'Tee-EN-10253-4-DN80xDN50x2-1.4404' },
+        ),
+      ),
+    ).toBe('Tee-EN-10253-4-DN80xDN50x2-1.4404')
+  })
+
+  it('falls back to the row name when a generic row has no Size', () => {
+    // Without a Size the generic designation cannot become a profile label, so
+    // no length suffix qualifies either.
+    expect(
+      bomRowDisplayName(localRow({ Length: '3500' }, { name: '', number: '7' })),
+    ).toBe('7')
+    expect(
+      bomRowDisplayName(localRow({ Material: 'S235JR' }, { name: '10290' })),
+    ).toBe('10290')
+  })
+
+  it('keeps a fastener library row as its plain item number', () => {
+    // PN-010328: a bolt's `Length` cell is already in its item number
+    // (`M5x10`); appending it would print the length twice.
+    expect(
+      bomRowDisplayName({
+        class: 'library',
+        name: 'ButtonHead-ISO-7380-1-M5x10',
+        number: '1',
+        paths: [['ED1']],
+        properties: {
+          Category: 'Fasteners',
+          Length: '10.000000',
+          Size: 'M5',
+          Type: 'Bolt',
+        },
+        itemNumber: 'ButtonHead-ISO-7380-1-M5x10',
+        itemName: 'Button Head M5x10 ISO 7380-1',
+      }),
+    ).toBe('ButtonHead-ISO-7380-1-M5x10')
+    expect(
+      bomRowDisplayName({
+        class: 'library',
+        name: 'Collar-EN-1092-1-33-DN80x2',
+        number: '3',
+        paths: [['1097']],
+        properties: { Category: 'Piping', Length: '12.000000', Size: 'DN80' },
+        itemNumber: 'Collar-EN-1092-1-33-DN80x2',
+      }),
+    ).toBe('Collar-EN-1092-1-33-DN80x2')
+  })
+
+  it('appends the length of a library profile/pipe', () => {
+    expect(
+      bomRowDisplayName({
+        class: 'library',
+        name: 'SHS-CF-80x80x4',
+        number: '6',
+        paths: [['FFC']],
+        properties: {
+          Category: 'Profiles',
+          ProfileLength: '500',
+          ProfileLengthUnit: 'mm',
+        },
+        itemNumber: 'SHS-CF-80x80x4',
+      }),
+    ).toBe('SHS-CF-80x80x4-L500')
+  })
+
+  it('keeps a library row without a length as its plain item identity', () => {
+    expect(
+      bomRowDisplayName({
+        class: 'library',
+        name: 'Washer-ISO-7089-M10',
+        number: '13',
+        paths: [['F4D']],
+        properties: { Size: 'M10' },
+        itemNumber: 'Washer-ISO-7089-M10',
+      }),
+    ).toBe('Washer-ISO-7089-M10')
+    // No item number: the item name, then the row name.
+    expect(
+      bomRowDisplayName({
+        class: 'library',
+        name: 'ROW',
+        number: '1',
+        paths: [['1']],
+        itemName: 'Item name',
+      }),
+    ).toBe('Item name')
+    expect(
+      bomRowDisplayName({
+        class: 'library',
+        name: 'ROW',
+        number: '1',
+        paths: [['1']],
+      }),
+    ).toBe('ROW')
+  })
+
+  it('leaves xref rows and snapshots without a class on the row name', () => {
+    // An xref row on 10272 names its target item; a pre-1.3.30 snapshot has no
+    // class at all. Neither has a designation, and neither is guessed at.
+    expect(
+      bomRowDisplayName({
+        class: 'xref',
+        name: '10271',
+        number: '2',
+        paths: [['499']],
+        itemNumber: '10271',
+        properties: { Length: '10' },
+      }),
+    ).toBe('10271')
+    expect(
+      bomRowDisplayName({
+        name: 'ISO 657-SQ PIPE',
+        number: '6',
+        paths: [['4F1']],
+        properties: { Size: 'SHS80 X 80 X 4.0', Length: '3500' },
+      }),
+    ).toBe('ISO 657-SQ PIPE')
+  })
+
+  it('falls back to the number when the row has no name', () => {
+    expect(
+      bomRowDisplayName({ name: '', number: '9', paths: [['4F1']] }),
+    ).toBe('9')
+  })
+})
+
 describe('bomRowPart', () => {
   it('describes a snapshot row as a virtual part and echoes the row', () => {
     expect(
@@ -166,19 +610,67 @@ describe('bomRowPart', () => {
       part: {
         kind: 'bomRow',
         name: 'BRACKET',
+        displayName: 'BRACKET',
         number: '10',
         quantity: '2',
         rowKey: 'r3',
       },
-      bomRow: { rowKey: 'r3', number: '10', name: 'BRACKET', quantity: '2' },
+      bomRow: {
+        rowKey: 'r3',
+        number: '10',
+        name: 'BRACKET',
+        displayName: 'BRACKET',
+        quantity: '2',
+      },
+    })
+  })
+
+  it('carries the additive class, CAD line and PDM identity cells', () => {
+    const { part, bomRow } = bomRowPart(
+      localRow(
+        { Size: 'SHS80 X 80 X 4.0', Length: '3500', LengthUnit: 'mm' },
+        { rowKey: 'r5', quantity: '6', number: '6' },
+      ),
+    )
+    expect(part).toMatchObject({
+      kind: 'bomRow',
+      name: 'SHS80x80x4-L3500',
+      displayName: 'SHS80x80x4-L3500',
+      number: '6',
+      quantity: '6',
+      rowKey: 'r5',
+      class: 'local',
+      cadLine: '4',
+      source: 'local',
+      properties: {
+        Size: 'SHS80 X 80 X 4.0',
+        Length: '3500',
+        LengthUnit: 'mm',
+      },
+    })
+    // The echo keeps the row's own name next to the derived label.
+    expect(bomRow.name).toBe('ISO 657-SQ PIPE')
+    expect(bomRow.displayName).toBe('SHS80x80x4-L3500')
+    expect(bomRow.class).toBe('local')
+    expect(bomRow.properties).toEqual({
+      Size: 'SHS80 X 80 X 4.0',
+      Length: '3500',
+      LengthUnit: 'mm',
     })
   })
 
   it('omits the cells the row does not carry', () => {
     const { part } = bomRowPart({ number: '10', name: 'SOLID', paths: [['499']] })
-    expect(part).toEqual({ kind: 'bomRow', name: 'SOLID', number: '10' })
+    expect(part).toEqual({
+      kind: 'bomRow',
+      name: 'SOLID',
+      displayName: 'SOLID',
+      number: '10',
+    })
     expect('quantity' in part).toBe(false)
     expect('rowKey' in part).toBe(false)
+    expect('class' in part).toBe(false)
+    expect('properties' in part).toBe(false)
   })
 })
 
@@ -201,6 +693,7 @@ describe('resolveNodePart', () => {
     expect(result.part).toEqual({
       kind: 'bomRow',
       name: 'LOCAL-1',
+      displayName: 'LOCAL-1',
       number: '10',
       quantity: '3',
       rowKey: 'r0',
@@ -209,8 +702,46 @@ describe('resolveNodePart', () => {
       rowKey: 'r0',
       number: '10',
       name: 'LOCAL-1',
+      displayName: 'LOCAL-1',
       quantity: '3',
     })
+  })
+
+  it('labels a local row with its designation, not the CAD line name', () => {
+    const result = resolveNodePart(
+      nodeOf('Solid3D#4B0', { handles: ['4B0'] }),
+      contextOf({
+        snapshot: snapshotOf([
+          {
+            rowKey: 'r5',
+            number: '6',
+            name: 'ISO 657-SQ PIPE',
+            quantity: '6',
+            class: 'local',
+            cadLine: '4',
+            source: 'local',
+            properties: {
+              Size: 'SHS80 X 80 X 4.0',
+              Length: '3500',
+              LengthUnit: 'mm',
+            },
+            paths: [['4B0']],
+          },
+        ]),
+      }),
+    )
+    expect(result.resolution).toBe('bom')
+    expect(result.part).toMatchObject({
+      kind: 'bomRow',
+      name: 'SHS80x80x4-L3500',
+      displayName: 'SHS80x80x4-L3500',
+      number: '6',
+      quantity: '6',
+      rowKey: 'r5',
+      class: 'local',
+    })
+    expect(result.bomRow?.name).toBe('ISO 657-SQ PIPE')
+    expect(result.bomRow?.displayName).toBe('SHS80x80x4-L3500')
   })
 
   it('keeps a row that names a BOM candidate as a real handle match', () => {

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
-import { isBomRowPart, isPlmPart } from './cad-node-part'
+import { bomRowLabel, isBomRowPart, isPlmPart } from './cad-node-part'
 
 /**
  * The part tree the viewer's structure panel renders, built from the nodes'
@@ -124,16 +124,24 @@ export function partIdentity(node: CadModelNode): string | null {
   const part = node.part
   if (part === null) return null
   if (isBomRowPart(part)) {
-    return `bom:${part.rowKey ?? `${part.number}\u0000${part.name}`}`
+    // A row key is the row's own identity. Snapshots old enough to lack one are
+    // keyed by their number and the derived label, so two rows that display
+    // differently are never folded together.
+    return `bom:${part.rowKey ?? `${part.number}\u0000${bomRowLabel(part)}`}`
   }
   if (part.itemId.length > 0) return `plm:${part.itemId}`
   if (part.masterId.length > 0) return `plm:${part.masterId}`
   return `plm:${part.itemNumber}\u0000${part.name ?? ''}`
 }
 
-/** The label a merged row takes: the part's name, as the drawing names it. */
+/**
+ * The label a merged row takes: the part's name, as the drawing names it.
+ *
+ * A virtual part's is its derived designation (`SHS80x80x4-L3500`, or the PDM
+ * item name of a library row); a PLM part keeps number + name.
+ */
 export function partLabel(part: NonNullable<CadModelNode['part']>): string {
-  if (isBomRowPart(part)) return part.name.length > 0 ? part.name : part.number
+  if (isBomRowPart(part)) return bomRowLabel(part)
   const name = part.name ?? ''
   return name.length > 0 ? `${part.itemNumber} ${name}` : part.itemNumber
 }
@@ -261,7 +269,11 @@ function mergeUniformChains(
           item.matchText = [
             label,
             technicalPath,
-            uniform.part.name ?? '',
+            isBomRowPart(uniform.part)
+              ? `${bomRowLabel(uniform.part)} ${uniform.part.number} ${
+                  uniform.part.quantity ?? ''
+                } ${uniform.part.class ?? ''}`
+              : (uniform.part.name ?? ''),
             isBomRowPart(uniform.part)
               ? `${uniform.part.number} ${uniform.part.quantity ?? ''}`
               : uniform.part.itemNumber,
@@ -336,9 +348,20 @@ export function buildPartTree(
         node.nodeKey,
         [...path, leafName].join(' '),
         isPlmPart(node.part) ? node.part.itemNumber : null,
+        isBomRowPart(node.part) ? bomRowLabel(node.part) : null,
         isBomRowPart(node.part) ? node.part.number : null,
         isBomRowPart(node.part) ? node.part.quantity : null,
+        isBomRowPart(node.part) ? node.part.class : null,
+        isBomRowPart(node.part) ? node.part.itemNumber : null,
+        isBomRowPart(node.part) ? node.part.itemName : null,
+        // The raw row name stays searchable: a reader who knows the CAD's
+        // generic line name (`ISO 657-SQ PIPE`) must still find the row whose
+        // label is now its designation (`SHS80x80x4-L3500`).
+        isBomRowPart(node.part) ? node.bomRow?.name : null,
         node.part?.name,
+        isBomRowPart(node.part) && node.part.properties
+          ? Object.values(node.part.properties).join(' ')
+          : null,
       ]
         .filter(
           (text): text is string => typeof text === 'string' && text.length > 0,

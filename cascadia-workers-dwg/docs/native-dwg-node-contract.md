@@ -347,11 +347,63 @@ The native DWG BOM snapshot carries rows the PDM has no item for: a local
 solid's row, a subassembly whose item was never linked. Phase C left the nodes
 of such a row `unmatched`; Phase E makes the row itself the part.
 
-- **Wire shape:** `resolution: "bom"`; `part: { kind: "bomRow", name, number,
-  quantity?, rowKey? }` — no `itemId`/`masterId`/`revision` is invented, so
-  nothing can navigate to an item that does not exist. The matched row is
-  echoed on the node as `bomRow: { rowKey?, number, name, quantity? }` so a
-  client renders number/quantity without re-reading the snapshot.
+- **Wire shape:** `resolution: "bom"`; `part: { kind: "bomRow", name, displayName, number,
+  quantity?, rowKey?, class?, cadLine?, source?, properties?, itemNumber?, itemName? }` — no
+  `itemId`/`masterId`/`revision` is invented, so nothing can navigate to an item that does not
+  exist. `part.name` and `part.displayName` are the same row-derived label (below); the raw row
+  name stays in the echo. The matched row is echoed on the node as
+  `bomRow: { rowKey?, number, name, displayName, quantity?, class?, cadLine?, source?, properties?,
+  itemNumber?, itemName? }` so a client renders the label/number/quantity and explains it without
+  re-reading the snapshot. Only the joined nodes carry the echo (10 of 224 on 10272), and the
+  property map is the CAD line's own cells, so the additive payload stays small.
+- **Additive snapshot row fields (connector 1.3.30, schemaVersion 1 unchanged):** `class`
+  (`"local" | "library" | "xref"`), `cadLine`, `source`, `properties` (string map: `Size`,
+  `Length`, `LengthUnit`, `Type`, `Material`, …), `itemNumber`, `itemName`. All are optional: a
+  snapshot older than 1.3.30 parses exactly as before, keeps `class: undefined`, and the label
+  falls back to the row name. The parser drops malformed additive cells (non-string property
+  values, unknown class) instead of losing the row.
+- **Display label (row identity → part tree):** the viewer labels a virtual part by
+  `displayName`, not by the generic CAD_BOM line name a repeated line shares (`ISO 657-SQ PIPE`).
+  The rule is the pure `bomRowDisplayName(row)` in `cascadia-commons/src/vault/cad-nodes.ts`:
+  - **Base.**
+    - `class:"local"`: if the trimmed row name starts with a bare standard-family token —
+      `^(ISO|EN|DIN|ANSI|ASTM|JIS|BS|NF|UNI)\b`, case-insensitive (`ISO`, `ISO 657-SQ PIPE`,
+      `EN 10217-7`) — the name is a designation, so the base is `properties.Size` normalised
+      (uppercase, whitespace removed, `X`/`×` folded to `x`, a trailing `.0` dropped per dimension
+      token: `SHS80 X 80 X 4.0` → `SHS80x80x4`; a real decimal such as `3.2` survives). Otherwise the
+      row name is the CAD component name and is the base (`SHS-CF-80x80x4`, `Pipe-EN-10217-7-88.9x2`,
+      `L-EN-10056-1-80x80x8`, `Elbow-EN-10253-4-90-DN80x2`). A generic row with no `Size` falls back
+      to the row name.
+    - `class:"library"`: the PDM `itemNumber`, then `itemName`, then the row name. Displaying the
+      PDM identity does **not** create a link: the row still resolves to `bom` (no item id on the
+      wire) unless the existing matcher already resolves it to a `handle` candidate.
+    - `class:"xref"`, a missing class, or any unknown class: the row's own name (then number) as
+      before — 10272's xref rows are item numbers (`10271`, `10292`, …), and an old snapshot is not
+      guessed at.
+  - **Length suffixes — profiles and pipes only.** Only a row that is a profile or pipe carries the cut
+    length; a bolt/nut/washer/flange already encodes it in its item number (`M5x10`, `DN80x2`) and stays
+    plain. A row qualifies when (1) it has a property whose key contains `ProfileLength`
+    (case-insensitive — exactly what the STD-LIB profiles/pipes expose as their per-instance length), or
+    (2) `properties.Category` is `Profiles` (case-insensitive — a profile CAD line whose length key is
+    the plain `Length`), or (3) it is a **local** row whose base used the generic-standard-name → `Size`
+    fallback (10271's `ISO 657-…` rows are profile/pipe rows with only `Size`/`Length`/`LengthUnit`).
+    For a qualified row append **every numeric property whose key contains `Length`** (case-insensitive),
+    **excluding** keys ending in `Unit`, as `-L<value>` in stable property order — so a qualified row
+    can carry `ProfileLength` and `Length` both. The value is the raw cell normalised only for zero
+    padding (`10.000000` → `10`, `1928.0` → `1928`), never converted or recomputed. The unit comes from
+    the matching `<key>Unit` property and is appended only when it is not the implicit millimetre
+    (`-L1.928m`); a `*Unit` key is never appended itself. One suffix per distinct value.
+  - Examples — local rows: 10271 `ISO 657-SQ PIPE` + Size `SHS80 X 80 X 4.0` + Length `3500` →
+    `SHS80x80x4-L3500`; `ISO 657-RECT PIPE` + `RHS80 X 40 X 4.0` + `1928` → `RHS80x40x4-L1928`;
+    PN-010328 `SHS-CF-80x80x4` + `ProfileLength: 500` → `SHS-CF-80x80x4-L500`;
+    `L-EN-10056-1-80x80x8` + `1250` → `L-EN-10056-1-80x80x8-L1250`;
+    `Pipe-EN-10217-7-88.9x2` + `1000` → `Pipe-EN-10217-7-88.9x2-L1000`; `Elbow-EN-10253-4-90-DN80x2`,
+    `Tee-…`, `10290` keep their component name. Library rows: the item number is the base; a library
+    profile would append its length, while PN-010328's bolts (`ButtonHead-ISO-7380-1-M5x10`),
+    collar, nuts, washers and U-bolt stay plain.
+  - `displayName` is a display label only: `rowKey`/`number`/`quantity` stay the row identity and
+    the tree's uniform-merge key stays the row key, so two BOM lines that happen to display the
+    same designation remain two rows.
 - **Rule order (unchanged):** manual > handle > name(auto) > unmatched, with
   the virtual part inside the handle step: a joined row resolves to its BOM
   candidate as `handle` when the matcher finds one, and to `bom` when it finds
@@ -360,14 +412,19 @@ of such a row `unmatched`; Phase E makes the row itself the part.
 - **Unchanged surfaces:** STEP/OCCT models have no `handles`, so no snapshot is
   read and their `auto`/`unmatched` behaviour is what it was; a node whose chain
   joins no row still reports `unmatched` with `part: null`.
-- **Viewer behaviour (Phase E):** the part tree shows a virtual part by the
-  row's `name` with its quantity and a small `BOM` badge, and offers no item
-  navigation for it (there is no detail page); right-click "Link to a part..."
-  still works and records a manual link. Local `Solid3D#...` leaves with no part
-  are collected under one collapsed `Local solids (n)` root; resolved component
-  groups sort above that bucket at every level, and the tree opens collapsed.
-  Picking/highlighting is unchanged: it addresses nodes by `nodeKey` from the
-  GLB `cascadiaNodeKey` extra, which a virtual part keeps.
+- **Viewer behaviour (Phase E, labels since the row-identity change):** the part
+  tree shows a virtual part by its row-derived `displayName` (a designation such
+  as `SHS80x80x4-L3500`, or the PDM item name/number of a library row) with its
+  quantity and a small `BOM` badge; the raw CAD line name and the CAD line
+  properties stay searchable, and a leaf/merged row's title carries the raw name
+  when it differs. It offers no item navigation for a virtual part (there is no
+  detail page); right-click "Link to a part..." still works and records a manual
+  link. Local `Solid3D#...` leaves with no part are collected under one collapsed
+  `Local solids (n)` root; resolved component groups sort above that bucket at
+  every level, and the tree opens collapsed. Uniform anonymous chains merge to
+  one row labelled with the same display name; the merge identity stays the
+  snapshot row key. Picking/highlighting is unchanged: it addresses nodes by
+  `nodeKey` from the GLB `cascadiaNodeKey` extra, which a virtual part keeps.
 
 ### 8.2 Cross-domain Phase C tasks
 

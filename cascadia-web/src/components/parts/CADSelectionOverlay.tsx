@@ -15,7 +15,7 @@ import {
 import type { CADPartTreeVisibility } from './CADPartTree'
 import type { CADSelectionState } from './useCADSelectionState'
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
-import { isBomRowPart, isPlmPart } from './cad-node-part'
+import { bomRowLabel, isBomRowPart, isPlmPart } from './cad-node-part'
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -67,7 +67,7 @@ export function CADSelectionCaption({
       {isBomRowPart(node.part) ? (
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-            {node.part.name}
+            {bomRowLabel(node.part)}
           </span>
           {node.part.quantity !== undefined && node.part.quantity !== '' && (
             <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
@@ -149,7 +149,7 @@ function CADSelectionGroupCaption({
   let detail = `${total} ${total === 1 ? 'part' : 'parts'} selected`
   let badge: string | null = null
   if (uniform && isBomRowPart(firstPart)) {
-    title = `${total} \u00D7 ${firstPart.name}`
+    title = `${total} \u00D7 ${bomRowLabel(firstPart)}`
     detail = 'drawing BOM parts'
     badge = 'BOM'
   } else if (uniform && isPlmPart(firstPart)) {
@@ -300,7 +300,11 @@ export function CADSelectionMenu({
   return (
     <ContextMenuContent className="max-w-xs">
       <ContextMenuLabel className="truncate">
-        {plmPart ? plmPart.itemNumber : bomRow ? bomRow.name : node.name}
+        {plmPart
+          ? plmPart.itemNumber
+          : bomRow
+            ? bomRowLabel(bomRow)
+            : node.name}
       </ContextMenuLabel>
       <ContextMenuSeparator />
 

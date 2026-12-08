@@ -29,13 +29,21 @@ const itemPart = (
 
 const virtualPart = (
   name: string,
-  extra: { number?: string; quantity?: string; rowKey?: string } = {},
+  extra: {
+    number?: string
+    quantity?: string
+    rowKey?: string
+    displayName?: string
+    class?: CadModelNodeBomRowPart['class']
+  } = {},
 ): CadModelNodeBomRowPart => ({
   kind: 'bomRow',
   name,
+  displayName: extra.displayName ?? name,
   number: extra.number ?? '10',
   ...(extra.quantity ? { quantity: extra.quantity } : {}),
   ...(extra.rowKey ? { rowKey: extra.rowKey } : {}),
+  ...(extra.class ? { class: extra.class } : {}),
 })
 
 const nodeOf = (
@@ -492,6 +500,93 @@ describe('buildPartTree uniform-chain merge', () => {
       'ISO 657-RECT PIPE',
     ])
     expect(tree.roots.every((root) => root.merged === true)).toBe(true)
+  })
+})
+
+describe('display names from the drawing BOM snapshot', () => {
+  it('labels a merged row with the row-derived designation', () => {
+    // Two occurrences of one BOM line: the CAD's generic line name is the raw
+    // row name, the part label is the designation derived from Size/Length.
+    const part = virtualPart('ISO 657-SQ PIPE', {
+      number: '6',
+      quantity: '2',
+      rowKey: 'r5',
+      displayName: 'SHS80x80x4-L3500',
+      class: 'local',
+    })
+    const nodes = ['', '#2'].map((suffix) =>
+      chainNode(`*U32/Solid3D#2455${suffix}`, ['*U32', 'Solid3D#2455'], part),
+    )
+    const tree = buildPartTree(nodes, { hasItemCandidates: false })
+    const row = tree.roots[0]!
+    expect(row.label).toBe('SHS80x80x4-L3500')
+    expect(row.merged).toBe(true)
+    // The raw BOM name and the derived label are both searchable.
+    expect(row.matchText).toContain('shs80x80x4-l3500')
+    expect(row.matchText).toContain('iso 657-sq pipe')
+    expect(partLabel(part)).toBe('SHS80x80x4-L3500')
+  })
+
+  it('keeps the raw row name searchable on a leaf row', () => {
+    const part = virtualPart('ISO 657-SQ PIPE', {
+      number: '6',
+      quantity: '1',
+      rowKey: 'r5',
+      displayName: 'SHS80x80x4-L3500',
+      class: 'local',
+    })
+    const node = nodeOf({
+      nodeKey: 'A/Solid3D#1',
+      name: 'Solid3D#1',
+      path: ['A'],
+      handles: ['1'],
+      part,
+      resolution: 'bom',
+      bomRow: {
+        rowKey: 'r5',
+        number: '6',
+        name: 'ISO 657-SQ PIPE',
+        displayName: 'SHS80x80x4-L3500',
+        quantity: '1',
+      },
+    })
+    const tree = buildPartTree([node], { hasItemCandidates: false })
+    const leaf = tree.byKey.get('A/Solid3D#1')!
+    expect(leaf.matchText).toContain('shs80x80x4-l3500')
+    expect(leaf.matchText).toContain('iso 657-sq pipe')
+  })
+
+  it('does not merge two different rows that happen to display the same', () => {
+    // Identity is the row key, not the label: two BOM lines cut to the same
+    // designation are still two lines with their own numbers.
+    const a = virtualPart('ISO 657-SQ PIPE', {
+      number: '6',
+      rowKey: 'r5',
+      displayName: 'SHS80x80x4-L3500',
+    })
+    const b = virtualPart('ISO 657-SQ PIPE', {
+      number: '7',
+      rowKey: 'r6',
+      displayName: 'SHS80x80x4-L3500',
+    })
+    const nodes = [
+      chainNode('*U32/Solid3D#2455', ['*U32', 'Solid3D#2455'], a),
+      chainNode('*U32/Solid3D#2455#2', ['*U32', 'Solid3D#2455'], b),
+    ]
+    const tree = buildPartTree(nodes, { hasItemCandidates: false })
+    expect(tree.roots[0]!.label).toBe('*U32')
+    expect(tree.roots[0]!.merged).toBeUndefined()
+  })
+
+  it('uses the item identity for a library row label', () => {
+    const part = virtualPart('ISO 657-SQ PIPE', {
+      number: '6',
+      rowKey: 'r2',
+      displayName: 'SHS80x80x4 - 3500',
+      class: 'library',
+    })
+    expect(partLabel(part)).toBe('SHS80x80x4 - 3500')
+    expect(partIdentity(chainNode('x', ['*U'], part))).toBe('bom:r2')
   })
 })
 

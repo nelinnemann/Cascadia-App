@@ -31,6 +31,30 @@ const app = new Hono()
 
 const isViewableCAD = isViewableCadFile
 
+/**
+ * Whether a CAD file's GLB carries authored colours, as the viewer contract
+ * needs it.
+ *
+ * `hasColors: false` does not mean "a plain model": the viewer treats the flag
+ * as "no authored materials" and overrides every material with its dark preset.
+ * A native DWG converted by the acadrust exporter does write one material per
+ * drawing layer (`baseColorFactor` from the layer colour), but the jobs worker's
+ * native-GLB stats reader still reports `hasColors: false` for that output, so a
+ * white BricsCAD model would render dark. Until the worker metadata is fixed
+ * there, a file whose converter software id is `acadrust*` is reported as having
+ * its authored layer materials; every other file (STEP/OCCT included) keeps the
+ * recorded boolean exactly as before.
+ */
+function fileHasColors(
+  metadata: { hasColors?: boolean; software?: string } | null | undefined,
+): boolean {
+  const authoredNative =
+    typeof metadata?.software === 'string' &&
+    metadata.software.toLowerCase().startsWith('acadrust')
+  if (authoredNative) return true
+  return metadata?.hasColors ?? false
+}
+
 function makeCodeFromUrl(url: URL): string | undefined {
   const raw = url.searchParams.get('makeCode')
   if (!raw) return undefined
@@ -121,7 +145,7 @@ app.get(
           fileName: f.originalFileName,
           fileType: f.originalFileName.toLowerCase().split('.').pop() || '',
           isPrimaryModel: f.isPrimaryModel,
-          hasColors: f.cadMetadata?.hasColors ?? false,
+          hasColors: fileHasColors(f.cadMetadata),
           source: 'direct' as const,
           sourceItemId: itemId,
           sourceItemNumber: null as string | null,
@@ -166,7 +190,7 @@ app.get(
             fileName: f.originalFileName,
             fileType: f.originalFileName.toLowerCase().split('.').pop() || '',
             isPrimaryModel: f.isPrimaryModel,
-            hasColors: f.cadMetadata?.hasColors ?? false,
+            hasColors: fileHasColors(f.cadMetadata),
             source: 'cad_doc' as const,
             sourceItemId: rel.targetId,
             sourceItemNumber: rel.targetItem!.itemNumber,

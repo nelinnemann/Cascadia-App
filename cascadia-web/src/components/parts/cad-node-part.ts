@@ -34,3 +34,18 @@ export function isPlmPart(
 ): part is CadModelNodeCandidate {
   return part !== null && part !== undefined && !isBomRowPart(part)
 }
+
+/**
+ * The text a virtual part shows.
+ *
+ * `displayName` is the API's derived label (`SHS80x80x4-L3500` for a CAD-only
+ * row, the PDM item name for a library row); `name` carries the same value for
+ * sockets written before the field existed, and `number` is the last resort so a
+ * row can never render blank.
+ */
+export function bomRowLabel(part: CadModelNodeBomRowPart): string {
+  const displayName = part.displayName.trim()
+  if (displayName !== '') return displayName
+  const name = part.name.trim()
+  return name !== '' ? name : part.number
+}

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
 import type { CADSelectionState } from './useCADSelectionState'
-import { isBomRowPart } from './cad-node-part'
+import { isBomRowPart, bomRowLabel } from './cad-node-part'
 import { buildPartTree, descendantNodeKeys } from './part-tree-order'
 import type { PartTreeItem } from './part-tree-order'
 import { Button } from '@/components/ui'
@@ -502,8 +502,16 @@ export function CADPartTree({
                         <span className="w-3 shrink-0" />
                         {isBomRowPart(node.part) ? (
                           <>
-                            <span className="truncate font-medium">
-                              {node.part.name}
+                            <span
+                              className="truncate font-medium"
+                              title={
+                                node.bomRow?.name !== undefined &&
+                                node.bomRow.name !== bomRowLabel(node.part)
+                                  ? `${bomRowLabel(node.part)} — BOM line ${node.part.number}: ${node.bomRow.name}`
+                                  : bomRowLabel(node.part)
+                              }
+                            >
+                              {bomRowLabel(node.part)}
                             </span>
                             {node.part.quantity !== undefined &&
                               node.part.quantity !== '' && (

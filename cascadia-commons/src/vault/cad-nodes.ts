@@ -45,20 +45,67 @@ export interface CadModelNodeCandidate {
  * master id or revision is invented for it, and the `kind` tag is what lets a
  * reader tell it from a `CadModelNodeCandidate` without guessing.
  */
+/**
+ * How the drawing's own BOM classifies a row, as connector 1.3.30 writes it:
+ * `local` is a CAD-only part (a `CAD_BOM` line with no PDM item), `library` is
+ * a STD-LIB insert whose block record carries the PDM item identity, and `xref`
+ * is an external reference. Absent on snapshots older than 1.3.30, where the
+ * row's own `name` was all there was to show.
+ */
+export type CadModelNodeBomRowClass = 'local' | 'library' | 'xref'
+
 export interface CadModelNodeBomRowPart {
   kind: 'bomRow'
+  /**
+   * The label a client renders for this row. For a `class:"local"` row it is
+   * the designation derived from the CAD line's `Size`/`Length` properties
+   * (`SHS80x80x4-L3500`); for a `class:"library"` row the PDM item name or
+   * number; for `xref` and for snapshots without a class, the row's own name.
+   * The derivation is `bomRowDisplayName` and the service sets both this and
+   * `name` to it, so a client that only knows `name` still shows the label.
+   */
   name: string
+  /** The same derived label as `name`, carried explicitly. */
+  displayName: string
   number: string
   quantity?: string
   rowKey?: string
+  class?: CadModelNodeBomRowClass
+  /** `CAD_BOM` line number the row was mapped to, when it was. */
+  cadLine?: string
+  /** `CAD_BOM` `Source` value (`local`), when the row was mapped to a line. */
+  source?: string
+  /**
+   * The CAD line's properties as strings: `Size`, `Length`, `LengthUnit`,
+   * `Type`, `Material`, … Empty when the row mapped to no line.
+   */
+  properties?: Record<string, string>
+  /** PDM item number the row resolved to (library and resolved xref rows). */
+  itemNumber?: string
+  /** PDM item name the row resolved to, when the connector could look it up. */
+  itemName?: string
 }
 
-/** The snapshot row a virtual part was derived from, echoed for the viewer. */
+/**
+ * The snapshot row a virtual part was derived from, echoed for the viewer.
+ *
+ * `name` stays the row's own name (what older clients rendered); `displayName`
+ * is the derived label the part now carries. The additive class/properties
+ * fields are included because a client cannot recompute the label without the
+ * snapshot, and on a 224-node model only the ten joined nodes carry an echo.
+ */
 export interface CadModelNodeBomRowEcho {
   rowKey?: string
   number: string
   name: string
+  displayName: string
   quantity?: string
+  class?: CadModelNodeBomRowClass
+  cadLine?: string
+  source?: string
+  properties?: Record<string, string>
+  itemNumber?: string
+  itemName?: string
 }
 
 /** One selectable part of an assembly model, resolved as far as it can be. */
@@ -102,6 +149,14 @@ export interface BomSnapshotRow {
   number: string
   name: string
   quantity?: string
+  /** Additive in connector 1.3.30; absent on older snapshots. */
+  class?: CadModelNodeBomRowClass
+  cadLine?: string
+  source?: string
+  /** CAD line properties (`Size`, `Length`, `LengthUnit`, …), strings only. */
+  properties?: Record<string, string>
+  itemNumber?: string
+  itemName?: string
   /** AcDbFullSubentPath handle chains (uppercase hex, no `0x`). */
   paths: Array<Array<string>>
 }
@@ -134,10 +189,54 @@ function normalizePath(path: unknown): Array<string> | null {
     : null
 }
 
+/** A non-empty string cell, trimmed; anything else is absent. */
+function optionalText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text === '' ? undefined : text
+}
+
+/** The row class, only when the snapshot declared one of the three known ones. */
+function parseRowClass(value: unknown): CadModelNodeBomRowClass | undefined {
+  return value === 'local' || value === 'library' || value === 'xref'
+    ? value
+    : undefined
+}
+
+/**
+ * A CAD line's property map, strings only: a snapshot is untrusted input, so a
+ * non-string value is dropped rather than coerced, keys are bounded, and the
+ * entry count is capped. The connector writes a handful of short cells; a
+ * document carrying more than this is malformed, not a bigger BOM line.
+ */
+const MAX_ROW_PROPERTIES = 64
+
+function parseRowProperties(
+  value: unknown,
+): Record<string, string> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return undefined
+  }
+  const properties: Record<string, string> = {}
+  let count = 0
+  for (const [key, cell] of Object.entries(value as Record<string, unknown>)) {
+    if (count >= MAX_ROW_PROPERTIES) break
+    const text = optionalText(cell)
+    if (text === undefined || key === '') continue
+    properties[key] = text
+    count++
+  }
+  return count > 0 ? properties : undefined
+}
+
 /**
  * Parse a `*bom.json` snapshot. Returns null for anything that is not a usable
  * schemaVersion 1 document; callers then fall back to name matching, exactly as
  * if the snapshot were absent.
+ *
+ * The additive row fields (class, the CAD line properties and the resolved PDM
+ * item identity) are optional: older snapshots and partially mapped rows keep
+ * working exactly as they did, and a row whose paths are unusable is skipped.
  */
 export function parseBomSnapshot(raw: string): BomSnapshot | null {
   let document: unknown
@@ -159,10 +258,16 @@ export function parseBomSnapshot(raw: string): BomSnapshot | null {
       .filter((path): path is Array<string> => path !== null && path.length > 0)
     if (paths.length === 0) continue
     rows.push({
-      rowKey: typeof row.rowKey === 'string' ? row.rowKey : undefined,
+      rowKey: optionalText(row.rowKey),
       number: typeof row.number === 'string' ? row.number : '',
       name: typeof row.name === 'string' ? row.name : '',
-      quantity: typeof row.quantity === 'string' ? row.quantity : undefined,
+      quantity: optionalText(row.quantity),
+      class: parseRowClass(row.class),
+      cadLine: optionalText(row.cadLine),
+      source: optionalText(row.source),
+      properties: parseRowProperties(row.properties),
+      itemNumber: optionalText(row.itemNumber),
+      itemName: optionalText(row.itemName),
       paths,
     })
   }
@@ -217,32 +322,228 @@ export function handleJoinRow(
 }
 
 /**
+ * A CAD size string reduced to a designation token: `SHS80 X 80 X 4.0` becomes
+ * `SHS80x80x4`.
+ *
+ * The CAD writes the section the way a drawing calls it — uppercase, spaced
+ * around the `X`, with a trailing `.0` on whole-millimetre thicknesses. All
+ * three add nothing to the identity, so they are removed; a real decimal
+ * (`3.2`) is left alone. Uppercasing keeps `sHs` and `SHS` one token, and the
+ * `×` multiplication sign is folded with `X` for the same reason. A string that
+ * is blank after trimming is not a size.
+ */
+export function normalizeSizeDesignation(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const compact = value
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '')
+    .replace(/[X×]/g, 'x')
+  if (compact === '') return ''
+  // Drop `.0` from a whole dimension token only: `80.0` -> `80`, `3.2` stays.
+  return compact.replace(/(\d+)\.0(?=x|$)/g, '$1')
+}
+
+/**
+ * Standard families whose row names are generic designations rather than a
+ * part's own name: `ISO 657-SQ PIPE`, `EN 10217-7`, `ASTM A36`. A row named
+ * that way is identified by its `Size` instead; `Isolator`, `SHS-CF-…` and
+ * `Pipe-EN-…` are part names and must not match.
+ */
+const GENERIC_STANDARD_FAMILY = /^(?:ISO|EN|DIN|ANSI|ASTM|JIS|BS|NF|UNI)\b/i
+
+/** Whether a row name is a bare standard-family designation (not a part name). */
+export function isGenericStandardName(name: unknown): boolean {
+  return typeof name === 'string' && GENERIC_STANDARD_FAMILY.test(name.trim())
+}
+
+/**
+ * A CAD property value as a length: trimmed, with numeric values stripped of
+ * trailing zero padding (`10.000000` → `10`, `1928.0` → `1928`, `1.50` → `1.5`).
+ * A non-numeric value is not a length and yields null, so a descriptive cell is
+ * never printed as a designation.
+ */
+export function normalizeLengthValue(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (/^\d+$/.test(trimmed)) return trimmed.replace(/^0+(?=\d)/, '')
+  if (/^\d+\.\d+$/.test(trimmed)) {
+    return trimmed.replace(/0+$/, '').replace(/\.$/, '')
+  }
+  return null
+}
+
+/**
+ * Every cut length a row carries, as label suffixes.
+ *
+ * Connector 1.3.30+ puts a part's length where the part itself keeps it: a
+ * CAD-only line has `Length`, a STD-LIB profile exposes its per-instance
+ * `ProfileLength`; the item-level profiles can carry both. So the rule is
+ * generic — every numeric property whose key contains `Length`, except the
+ * `*Unit` companions, becomes `-L<value>`. A unit comes from the matching
+ * `<key>Unit` property and is appended only when it is not the implicit
+ * millimetre; values are never converted. One suffix per distinct value, in
+ * stable property order, so a row that repeats a length cannot show `-L10-L10`.
+ */
+export function bomRowLengthSuffixes(
+  properties: Record<string, string> | undefined,
+): Array<string> {
+  if (properties === undefined) return []
+  const units = new Map<string, string>()
+  for (const [key, value] of Object.entries(properties)) {
+    if (!/unit$/i.test(key)) continue
+    const unit = value.trim()
+    if (unit !== '') {
+      units.set(key.slice(0, -'Unit'.length).toLowerCase(), unit)
+    }
+  }
+  const suffixes: Array<string> = []
+  const seen = new Set<string>()
+  for (const [key, value] of Object.entries(properties)) {
+    if (!/length/i.test(key) || /unit$/i.test(key)) continue
+    const normalized = normalizeLengthValue(value)
+    if (normalized === null || seen.has(normalized)) continue
+    seen.add(normalized)
+    const unit = units.get(key.toLowerCase()) ?? ''
+    const unitSuffix = unit !== '' && unit.toLowerCase() !== 'mm' ? unit : ''
+    suffixes.push(`-L${normalized}${unitSuffix}`)
+  }
+  return suffixes
+}
+
+/** Case-insensitive property read; CAD property keys are written PascalCase. */
+function propertyValue(
+  properties: Record<string, string> | undefined,
+  name: string,
+): string {
+  if (properties === undefined) return ''
+  for (const [key, value] of Object.entries(properties)) {
+    if (key.toLowerCase() === name.toLowerCase()) return value.trim()
+  }
+  return ''
+}
+
+/**
+ * Whether a row is a profile or pipe — the only rows whose label carries the
+ * cut length. A fastener, nut, washer or flange already encodes its length in
+ * its item number (`M5x10`, `DN80x2`); appending the same number again would
+ * print it twice. The three signs, in order:
+ *
+ * 1. a `ProfileLength*` property: exactly what the STD-LIB profiles/pipes
+ *    expose as their per-instance length;
+ * 2. `Category: "Profiles"`: the CAD_BOM line of a profile whose length key is
+ *    the plain `Length`;
+ * 3. the local-row base fell back from a generic standard designation to the
+ *    normalised `Size` (10271's `ISO 657-…` rows): those are profile/pipe rows
+ *    in the older CAD_BOM shape, carrying only `Size`/`Length`/`LengthUnit`.
+ */
+export function isProfileOrPipeRow(
+  properties: Record<string, string> | undefined,
+): boolean {
+  if (properties === undefined) return false
+  for (const key of Object.keys(properties)) {
+    if (/profilelength/i.test(key)) return true
+  }
+  return propertyValue(properties, 'Category').toLowerCase() === 'profiles'
+}
+
+/**
+ * The label a joined BOM snapshot row shows.
+ *
+ * - `class:"local"` — a CAD-only part. A row named with a bare standard-family
+ *   designation (`ISO 657-SQ PIPE`) is identified by its normalised `Size`
+ *   (`SHS80x80x4`); any other row keeps its CAD component name
+ *   (`SHS-CF-80x80x4`, `Pipe-EN-10217-7-88.9x2`, `L-EN-10056-1-80x80x8`,
+ *   `Elbow-EN-10253-4-90-DN80x2`). A profile/pipe row then appends its cut
+ *   lengths (`-L3500`, `-L500`, `-L1250`); other rows do not.
+ * - `class:"library"` — a STD-LIB part with an explicit PDM identity: the PDM
+ *   item number (then item name, then row name). A library profile/pipe appends
+ *   its lengths too; a bolt/washer/nut keeps its plain item number, which
+ *   already carries the length. Displaying the identity does not create a link:
+ *   the row still resolves to `bom` unless the existing matcher already found a
+ *   candidate.
+ * - `xref`, or a snapshot that predates the class field: the row's own name, as
+ *   before. An unknown class is not guessed at either.
+ *
+ * Length values are the raw cells (normalised only for zero padding), never a
+ * converted or fabricated number — a label has to say what the drawing says.
+ */
+export function bomRowDisplayName(row: BomSnapshotRow): string {
+  const name = row.name.trim()
+  const number = row.number.trim()
+  const fallback = name !== '' ? name : number
+  const properties = row.properties
+
+  if (row.class === 'local') {
+    const genericName = isGenericStandardName(name)
+    const sizeBase = genericName ? normalizeSizeDesignation(properties?.Size) : ''
+    const base =
+      sizeBase !== '' ? sizeBase : name !== '' ? name : number
+    // Qualification 3: the generic designation was resolved to a Size, so the
+    // row is a profile/pipe even though it has no ProfileLength/Category.
+    const qualifies = isProfileOrPipeRow(properties) || sizeBase !== ''
+    return qualifies ? `${base}${bomRowLengthSuffixes(properties).join('')}` : base
+  }
+
+  if (row.class === 'library') {
+    const itemNumber = row.itemNumber?.trim() ?? ''
+    const itemName = row.itemName?.trim() ?? ''
+    const base = itemNumber !== '' ? itemNumber : itemName !== '' ? itemName : fallback
+    return isProfileOrPipeRow(properties)
+      ? `${base}${bomRowLengthSuffixes(properties).join('')}`
+      : base
+  }
+
+  return fallback
+}
+
+/**
  * The virtual part a joined snapshot row becomes when no BOM candidate answers
  * to it.
  *
  * The row's own cells are the whole identity: it has no item id, master id or
  * revision because it is not a PLM item, and inventing one would put geometry
- * behind a link that leads nowhere. `bomRow` repeats the same cells under the
- * names the viewer renders, so a client can show a virtual part without
- * re-reading the snapshot.
+ * behind a link that leads nowhere. `name` and `displayName` are the derived
+ * label (`bomRowDisplayName`); the raw row name stays in `bomRow` for clients
+ * that showed it before, and the additive class/properties cells travel with
+ * it so the viewer can explain the label without re-reading the snapshot.
  */
 export function bomRowPart(row: BomSnapshotRow): {
   part: CadModelNodeBomRowPart
   bomRow: CadModelNodeBomRowEcho
 } {
+  const displayName = bomRowDisplayName(row)
+  const properties =
+    row.properties !== undefined && Object.keys(row.properties).length > 0
+      ? row.properties
+      : undefined
   return {
     part: {
       kind: 'bomRow',
-      name: row.name,
+      name: displayName,
+      displayName,
       number: row.number,
       ...(row.quantity !== undefined ? { quantity: row.quantity } : {}),
       ...(row.rowKey !== undefined ? { rowKey: row.rowKey } : {}),
+      ...(row.class !== undefined ? { class: row.class } : {}),
+      ...(row.cadLine !== undefined ? { cadLine: row.cadLine } : {}),
+      ...(row.source !== undefined ? { source: row.source } : {}),
+      ...(properties !== undefined ? { properties } : {}),
+      ...(row.itemNumber !== undefined ? { itemNumber: row.itemNumber } : {}),
+      ...(row.itemName !== undefined ? { itemName: row.itemName } : {}),
     },
     bomRow: {
       rowKey: row.rowKey,
       number: row.number,
       name: row.name,
+      displayName,
       quantity: row.quantity,
+      ...(row.class !== undefined ? { class: row.class } : {}),
+      ...(row.cadLine !== undefined ? { cadLine: row.cadLine } : {}),
+      ...(row.source !== undefined ? { source: row.source } : {}),
+      ...(properties !== undefined ? { properties } : {}),
+      ...(row.itemNumber !== undefined ? { itemNumber: row.itemNumber } : {}),
+      ...(row.itemName !== undefined ? { itemName: row.itemName } : {}),
     },
   }
 }
