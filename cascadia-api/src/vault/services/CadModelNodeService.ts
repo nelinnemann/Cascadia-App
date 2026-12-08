@@ -1,16 +1,22 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import {
+  handleJoinRow,
+  matchNode,
   matchNodeInPath,
+  parseBomSnapshot,
   toMatchCandidate,
 } from '@cascadia/commons/vault/cad-nodes'
 import type {
+  BomSnapshot,
+  BomSnapshotRow,
   CadModelNode,
   CadModelNodeCandidate,
   MatchCandidate,
 } from '@cascadia/commons/vault/cad-nodes'
+import { StorageFactory } from '@/vault/storage/storage-factory'
 import { db } from '@/db'
 import { cadModelNodeLinks, items, vaultFiles } from '@/db/schema'
 import { NotFoundError, ValidationError } from '@/errors'
@@ -37,11 +43,18 @@ const MAX_BOM_DEPTH = 24
 const MAX_BOM_CANDIDATES = 5000
 
 /**
+ * Parsed `*bom.json` snapshots, keyed by vault file identity and content hash.
+ * A snapshot is immutable per version, so a process-level cache is safe and
+ * avoids re-reading the blob on every viewer poll; nothing is persisted.
+ */
+const snapshotCache = new Map<string, BomSnapshot | null>()
+
+/**
  * The parts of an assembly's 3D model, and which PLM item each one is.
  *
  * A structured assembly GLB carries a named glTF node per leaf part (see
  * `write_structured_glb` in the CAD converter). That name is whatever the CAD
- * called the part — `TDJ-25-1042.SLDPRT`, `Base Bracket`, `bracket_v2` — which
+ * called the part â€” `TDJ-25-1042.SLDPRT`, `Base Bracket`, `bracket_v2` â€” which
  * is a description, not an identity. Turning it into one is this service's
  * whole job, and it does that two ways: by matching names against the
  * assembly's own BOM, and by honoring the corrections people record when the
@@ -49,7 +62,7 @@ const MAX_BOM_CANDIDATES = 5000
  *
  * Matching runs on every read rather than being saved. It costs a string
  * compare per BOM child, and recomputing keeps a model current with a BOM that
- * moves under it — a child added this morning is matched this morning. Saved
+ * moves under it â€” a child added this morning is matched this morning. Saved
  * guesses would have gone stale silently instead, and left nothing to
  * distinguish a stale guess from a considered answer. What *is* saved is only
  * the answers people give; see `cadModelNodeLinks`.
@@ -58,7 +71,7 @@ export class CadModelNodeService {
   /**
    * The selectable parts of one model file, each resolved to a PLM part.
    *
-   * Returns an empty list — not an error — for a model with no node structure.
+   * Returns an empty list â€” not an error â€” for a model with no node structure.
    * Every flat GLB is one: a single part, a non-STEP source, or an assembly
    * converted before the structured writer existed. The viewer reads the empty
    * list as "this model cannot be taken apart" and behaves as it always did.
@@ -81,9 +94,12 @@ export class CadModelNodeService {
 
     const assemblyMasterId = await this.requireMasterId(file.itemId)
 
-    const [candidates, overrides] = await Promise.all([
+    const [candidates, overrides, snapshot] = await Promise.all([
       this.bomCandidates(file.itemId, context.branchId),
       this.overridesFor(assemblyMasterId),
+      manifest.some((entry) => (entry.handles?.length ?? 0) > 0)
+        ? this.bomSnapshotFor(file.itemId)
+        : Promise.resolve(null),
     ])
 
     const byMaster = new Map(candidates.map((c) => [c.masterId, c]))
@@ -93,6 +109,7 @@ export class CadModelNodeService {
         nodeKey: entry.nodeKey,
         name: entry.name,
         path: entry.path,
+        ...(entry.handles && entry.handles.length > 0 ? { handles: entry.handles } : {}),
         polygonCount: entry.polygonCount,
       }
 
@@ -111,9 +128,19 @@ export class CadModelNodeService {
 
         // The override names a part this assembly's BOM no longer carries.
         // Reported as unmatched rather than resolved anyway, so the model
-        // cannot claim a structure the BOM contradicts — and the row is left
+        // cannot claim a structure the BOM contradicts â€” and the row is left
         // alone, so the link returns if the part does.
         return { ...base, part: null, resolution: 'unmatched' }
+      }
+
+      if (snapshot && entry.handles && entry.handles.length > 0) {
+        const row = handleJoinRow(entry.handles, snapshot.rows)
+        if (row) {
+          const byHandle = matchSnapshotRow(row, candidates)
+          return byHandle
+            ? { ...base, part: toPart(byHandle), resolution: 'handle' }
+            : { ...base, part: null, resolution: 'unmatched' }
+        }
       }
 
       const matched = matchNodeInPath(entry.path, entry.name, candidates)
@@ -237,7 +264,7 @@ export class CadModelNodeService {
    * sub-assembly's internals as candidates for the parent's own nodes.
    */
   /**
-   * Everything the assembly contains, at any depth — not just its direct
+   * Everything the assembly contains, at any depth â€” not just its direct
    * children.
    *
    * Direct children are the wrong set, and measurably so. The converter
@@ -249,7 +276,7 @@ export class CadModelNodeService {
    *
    * Deduplicated by `masterId`, which is load-bearing rather than tidiness: a
    * spacer used in three subassemblies would otherwise arrive as three
-   * candidates with one item number, and `matchNode` refuses a tie — so the
+   * candidates with one item number, and `matchNode` refuses a tie â€” so the
    * parts appearing most often in an assembly would be exactly the ones that
    * never resolved.
    */
@@ -301,10 +328,59 @@ export class CadModelNodeService {
   }
 
   /**
+   * The item's latest BOM structure snapshot, parsed, or null.
+   *
+   * The connector uploads `<dwg>_bom.json` beside the drawing (the server
+   * dot-sanitises the name, hence the loose suffix test). Reading it is an
+   * enhancement: any failure answers null and the caller keeps the name
+   * matcher, so a STEP model or a drawing without a snapshot behaves exactly
+   * as before. Parsed snapshots are cached by file identity + content hash;
+   * nothing is written back.
+   */
+  private static async bomSnapshotFor(
+    itemId: string,
+  ): Promise<BomSnapshot | null> {
+    const [file] = await db
+      .select({
+        id: vaultFiles.id,
+        fileName: vaultFiles.fileName,
+        fileHash: vaultFiles.fileHash,
+        storagePath: vaultFiles.storagePath,
+        fileVersion: vaultFiles.fileVersion,
+      })
+      .from(vaultFiles)
+      .where(
+        and(
+          eq(vaultFiles.itemId, itemId),
+          sql`lower(${vaultFiles.fileName}) like '%bom.json'`,
+          isNull(vaultFiles.deletedAt),
+        ),
+      )
+      .orderBy(desc(vaultFiles.uploadedAt))
+      .limit(1)
+
+    if (!file) return null
+    const cacheKey = `${file.id}:${file.fileVersion}:${file.fileHash ?? ''}`
+    const cached = snapshotCache.get(cacheKey)
+    if (cached !== undefined) return cached
+
+    let snapshot: BomSnapshot | null = null
+    try {
+      const storage = await StorageFactory.createFromSettings()
+      const bytes = await storage.retrieve(file.storagePath)
+      snapshot = parseBomSnapshot(bytes.toString('utf8'))
+    } catch {
+      snapshot = null
+    }
+    snapshotCache.set(cacheKey, snapshot)
+    return snapshot
+  }
+
+  /**
    * Recorded decisions for one assembly, as nodeKey -> partMasterId.
    *
    * A `null` value is a node someone marked as not a part, which the map has
-   * to represent distinctly from a node with no decision at all — hence the
+   * to represent distinctly from a node with no decision at all â€” hence the
    * `has` check at the call site rather than a truthiness test.
    */
   private static async overridesFor(
@@ -337,4 +413,19 @@ function toPart(candidate: MatchCandidate): CadModelNodeCandidate {
     revision: candidate.revision,
     state: candidate.state,
   }
+}
+
+/**
+ * The BOM candidate a snapshot row stands for: the row's component name first
+ * (the BOM calculator's `Name`/`Component` cell, e.g. `10271`), then its row
+ * number cell as the same matcher's fallback. Ambiguity resolves to null, so a
+ * handle row never becomes a confident wrong part.
+ */
+function matchSnapshotRow(
+  row: BomSnapshotRow,
+  candidates: Array<MatchCandidate>,
+): MatchCandidate | null {
+  const byName = row.name ? matchNode(row.name, candidates) : null
+  if (byName) return byName
+  return row.number ? matchNode(row.number, candidates) : null
 }

@@ -292,7 +292,38 @@ category `cad_model`, latest version):
 - **Unmatched rule:** nodes without a row stay visible and selectable, `part:null, resolution:"unmatched"`.
   Never coerce by count/name.
 
-### 8.1 Cross-domain Phase C tasks
+## 8.1 Read-side handle join (Phase C implementation notes)
+
+`CadModelNodeService.listNodes` now resolves native DWG nodes through the
+item's latest BOM structure snapshot before the name matcher:
+
+- **Snapshot lookup:** any vault file on the same item whose lower-cased name
+  ends `bom.json` (the server dot-sanitises `10272.dwg.bom.json` to
+  `10272_dwg_bom.json`), latest by `uploadedAt`, `deletedAt IS NULL`. The blob
+  is read through the storage adapter and parsed with a tolerant schemaVersion 1
+  parser (`parseBomSnapshot` in `cascadia-commons/src/vault/cad-nodes.ts`);
+  malformed/absent → `null` → the previous name behaviour exactly (STEP/OCCT
+  untouched, no snapshot read at all unless the manifest entries have
+  `handles`). Parsed snapshots are cached in-process by file id + version +
+  content hash; nothing is written.
+- **Join rule:** a snapshot row path is a **prefix** of the node's `handles`
+  chain (`["499"]` joins `["499","4B0","2519"]`); the longest matching prefix
+  wins; two different rows tying at that depth is ambiguous → unmatched. A row
+  joins all nodes whose chains it prefixes, so quantity is naturally
+  `row ↔ N instance nodes`.
+- **Row → BOM candidate:** the existing matcher runs on the row's component
+  `name` (then its `number` cell as fallback) against the assembly's existing
+  `bomCandidates`; a row that maps to no candidate leaves its nodes
+  `unmatched`, never guessed by name.
+- **Resolution order:** manual override > handle > name(auto) > unmatched;
+  `resolution: "handle"` is the new wire value, `handles` is echoed on each
+  node (`CadModelNode`), and `excluded`/`manual` still outrank the join.
+- Tests: `cascadia-commons/src/vault/cad-nodes-handles.test.ts` (parser
+  tolerance, normalisation, prefix join, longest-prefix, ambiguity). DB-backed
+  integration tests run with the repository's existing isolated-test-DB pattern
+  when the app image is built; the web picking UI remains Phase E.
+
+### 8.2 Cross-domain Phase C tasks
 
 | owner | task | acceptance |
 |---|---|---|

@@ -43,19 +43,145 @@ export interface CadModelNode {
   name: string
   /** Instance path from the assembly root down to this part. */
   path: Array<string>
+  /**
+   * DWG handle chain for native DWG node trees: the top-level entity handle
+   * first, the leaf's own handle last (uppercase hex, no `0x`). Absent on
+   * STEP/OCCT manifests and on GLBs written before Phase B2.
+   */
+  handles?: Array<string>
   polygonCount?: number
   /** The PLM part this node is, or null when nothing resolved it. */
   part: CadModelNodeCandidate | null
   /**
    * How `part` was arrived at. `manual` and `excluded` are recorded decisions
-   * the matcher cannot overrule; `auto` is this read's own guess, and may
-   * differ on the next one if the BOM has changed underneath it.
+   * the matcher cannot overrule; `handle` is a deterministic join through the
+   * drawing's BOM handle snapshot; `auto` is this read's own name guess.
    */
-  resolution: 'auto' | 'manual' | 'excluded' | 'unmatched'
+  resolution: 'auto' | 'manual' | 'excluded' | 'unmatched' | 'handle'
 }
 
 /**
- * Which node a write is about.
+ * The connector's BOM structure snapshot (`*bom.json`, schemaVersion 1) as far
+ * as the node join needs it.
+ */
+export interface BomSnapshotRow {
+  rowKey?: string
+  number: string
+  name: string
+  quantity?: string
+  /** AcDbFullSubentPath handle chains (uppercase hex, no `0x`). */
+  paths: Array<Array<string>>
+}
+
+export interface BomSnapshot {
+  schemaVersion: number
+  sourceFileSha256?: string
+  dwgFileName?: string
+  rows: Array<BomSnapshotRow>
+}
+
+const HANDLE_PATTERN = /^[0-9A-F]{1,16}$/
+
+/** One handle as the snapshot and the GLB manifest write it: uppercase hex. */
+export function normalizeHandle(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  const bare = text.startsWith('Handle(') && text.endsWith(')')
+    ? text.slice('Handle('.length, -1)
+    : text
+  const upper = bare.replace(/^0x/i, '').toUpperCase()
+  return HANDLE_PATTERN.test(upper) ? upper : null
+}
+
+function normalizePath(path: unknown): Array<string> | null {
+  if (!Array.isArray(path)) return null
+  const handles = path.map(normalizeHandle)
+  return handles.every((handle): handle is string => handle !== null)
+    ? handles
+    : null
+}
+
+/**
+ * Parse a `*bom.json` snapshot. Returns null for anything that is not a usable
+ * schemaVersion 1 document; callers then fall back to name matching, exactly as
+ * if the snapshot were absent.
+ */
+export function parseBomSnapshot(raw: string): BomSnapshot | null {
+  let document: unknown
+  try {
+    document = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (typeof document !== 'object' || document === null) return null
+  const record = document as Record<string, unknown>
+  if (record.schemaVersion !== 1) return null
+  const rawRows = Array.isArray(record.rows) ? record.rows : []
+  const rows: Array<BomSnapshotRow> = []
+  for (const value of rawRows) {
+    if (typeof value !== 'object' || value === null) continue
+    const row = value as Record<string, unknown>
+    const paths = (Array.isArray(row.paths) ? row.paths : [])
+      .map(normalizePath)
+      .filter((path): path is Array<string> => path !== null && path.length > 0)
+    if (paths.length === 0) continue
+    rows.push({
+      rowKey: typeof row.rowKey === 'string' ? row.rowKey : undefined,
+      number: typeof row.number === 'string' ? row.number : '',
+      name: typeof row.name === 'string' ? row.name : '',
+      quantity: typeof row.quantity === 'string' ? row.quantity : undefined,
+      paths,
+    })
+  }
+  if (rows.length === 0) return null
+  return {
+    schemaVersion: 1,
+    sourceFileSha256:
+      typeof record.sourceFileSha256 === 'string'
+        ? record.sourceFileSha256
+        : undefined,
+    dwgFileName:
+      typeof record.dwgFileName === 'string' ? record.dwgFileName : undefined,
+    rows,
+  }
+}
+
+/**
+ * The snapshot row a node belongs to: a row path must be a **prefix** of the
+ * node's handle chain (`["499"]` joins `["499","4B0","2519"]`). The longest
+ * matching prefix wins; two different rows tying at that length is ambiguous
+ * and resolves to null, never to a guess.
+ */
+export function handleJoinRow(
+  nodeHandles: Array<string> | undefined,
+  rows: Array<BomSnapshotRow>,
+): BomSnapshotRow | null {
+  if (!nodeHandles || nodeHandles.length === 0) return null
+  let best: BomSnapshotRow | null = null
+  let bestLength = 0
+  let ambiguous = false
+  for (const row of rows) {
+    for (const path of row.paths) {
+      if (path.length > nodeHandles.length) continue
+      let matches = true
+      for (let index = 0; index < path.length; index++) {
+        if (path[index] !== nodeHandles[index]) {
+          matches = false
+          break
+        }
+      }
+      if (!matches) continue
+      if (path.length > bestLength) {
+        best = row
+        bestLength = path.length
+        ambiguous = false
+      } else if (path.length === bestLength && row !== best) {
+        ambiguous = true
+      }
+    }
+  }
+  return ambiguous ? null : best
+}
  *
  * In the body rather than the path, though `…/cad-nodes/:nodeKey` reads
  * better. A node key is an instance path — `TDJ-25/ARM-ASSY/BRACKET` — so as a
