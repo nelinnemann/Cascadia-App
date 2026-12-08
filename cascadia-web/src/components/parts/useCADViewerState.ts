@@ -67,6 +67,8 @@ export interface CADViewerState {
   /** When set, only this part's subtree (and its ancestors) is visible. */
   soloNodeKey: string | null
   hideNode: (nodeKey: string) => void
+  /** Hide every part of a group selection at once. */
+  hideNodes: (nodeKeys: Array<string>) => void
   showOnlyNode: (nodeKey: string) => void
   showAllNodes: () => void
   fullscreen: boolean
@@ -202,6 +204,17 @@ export function useCADViewerState({
       previous.includes(nodeKey) ? previous : [...previous, nodeKey],
     )
   }, [])
+  // A group selection is many parts: hide them in one state update so the
+  // model hides them together rather than in one commit per key.
+  const hideNodes = useCallback((nodeKeys: Array<string>) => {
+    if (nodeKeys.length === 0) return
+    setSoloNodeKey(null)
+    setHiddenNodeKeys((previous) => {
+      const next = new Set(previous)
+      for (const key of nodeKeys) next.add(key)
+      return next.size === previous.length ? previous : [...next]
+    })
+  }, [])
   const showOnlyNode = useCallback((nodeKey: string) => {
     setHiddenNodeKeys([])
     setSoloNodeKey(nodeKey)
@@ -264,6 +277,7 @@ export function useCADViewerState({
     hiddenNodeKeys,
     soloNodeKey,
     hideNode,
+    hideNodes,
     showOnlyNode,
     showAllNodes,
     fullscreen,

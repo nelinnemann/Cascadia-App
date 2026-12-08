@@ -18,7 +18,15 @@ import { apiFetch } from '@/api/client'
  * name and means nothing outside the file; the part it stands for is a PLM
  * item with a number, a state and a detail page. Resolving one to the other is
  * a query, and the viewer is a renderer — so the resolution lives here and the
- * canvas is handed only the key.
+ * canvas is handed only the keys.
+ *
+ * Selection has two shapes. A single part is one node key: the canvas picks
+ * exactly that way, and linking, navigation and the part caption are all
+ * written against one part. A grouping row is every leaf below it: the tree
+ * selects a whole subtree so the viewer can highlight and hide all of it at
+ * once. `selectedNodeKeys` is the one list both shapes share, and
+ * `selectedNodeKey` is only non-null for the single-part shape, which is what
+ * keeps linking a one-part operation.
  *
  * `selectable` is false for every flat model, which is most of them: a single
  * part, a non-STEP source, or an assembly converted before the CAD converter
@@ -33,12 +41,21 @@ export interface CADSelectionState {
   candidates: Array<CadModelNodeCandidate>
   /** Whether this model has parts that can be picked at all. */
   selectable: boolean
-  /** glTF node key of the selected part, or null. */
+  /**
+   * glTF node key of the single selected part, or null - null for no
+   * selection and for a group selection, which has no single part.
+   */
   selectedNodeKey: string | null
-  /** The selected part, resolved. Null when nothing is selected. */
+  /** The single selected part, resolved. Null for no/group selection. */
   selectedNode: CadModelNode | null
-  /** Select a part by node key; null clears the selection. */
+  /** Every selected part: one key for a part, all descendants for a group. */
+  selectedNodeKeys: Array<string>
+  /** The grouping row that selected its subtree, when one did. */
+  selectedGroup: CADSelectionGroup | null
+  /** Select a single part by node key; null clears the selection. */
   select: (nodeKey: string | null) => void
+  /** Select every leaf of a grouping row, by the row's tree identity. */
+  selectNodes: (nodeKeys: Array<string>, group: CADSelectionGroup) => void
   /**
    * Record what the selected node is: a part, or — with null — deliberately
    * not one. Recording it overrides the automatic match from then on.
@@ -49,6 +66,22 @@ export interface CADSelectionState {
   /** Whether a link write is in flight. */
   isLinking: boolean
 }
+
+/** The grouping row a subtree selection came from, for the caption's heading. */
+export interface CADSelectionGroup {
+  /** Render id of the tree row that was clicked. */
+  id: string
+  /** The row's label at the time it was clicked. */
+  label: string
+}
+
+interface SelectionSnapshot {
+  keys: Array<string>
+  group: CADSelectionGroup | null
+}
+
+/** Shared empty selection: the same snapshot object on every render. */
+const NO_SELECTION: SelectionSnapshot = { keys: [], group: null }
 
 export function useCADSelectionState({
   fileId,
@@ -67,16 +100,21 @@ export function useCADSelectionState({
   )
   const { data: structure = NO_STRUCTURE } = useQuery(options)
 
-  const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<SelectionSnapshot>(NO_SELECTION)
 
   // A different model is a different set of parts, and a key from the old one
   // would either miss or — worse, since keys are CAD paths and two assemblies
   // can share one — land on an unrelated part with the same name.
   useEffect(() => {
-    setSelectedNodeKey(null)
+    setSnapshot(NO_SELECTION)
   }, [fileId])
 
   const { nodes, candidates } = structure
+
+  const selectedNodeKey =
+    snapshot.group === null && snapshot.keys.length === 1
+      ? (snapshot.keys[0] ?? null)
+      : null
 
   const selectedNode = useMemo(
     () =>
@@ -87,8 +125,22 @@ export function useCADSelectionState({
   )
 
   const select = useCallback((nodeKey: string | null) => {
-    setSelectedNodeKey(nodeKey)
+    setSnapshot(
+      nodeKey === null ? NO_SELECTION : { keys: [nodeKey], group: null },
+    )
   }, [])
+
+  const selectNodes = useCallback(
+    (nodeKeys: Array<string>, group: CADSelectionGroup) => {
+      setSnapshot(
+        nodeKeys.length === 0
+          ? NO_SELECTION
+          : // A copy: the caller may reuse its array, and this is state.
+            { keys: [...nodeKeys], group },
+      )
+    },
+    [],
+  )
 
   // The node key rides in the body, not the path — it is a slash-separated
   // instance path, and `%2F` inside a URL segment is what a reverse proxy
@@ -122,7 +174,10 @@ export function useCADSelectionState({
     selectable: nodes.length > 0,
     selectedNodeKey,
     selectedNode,
+    selectedNodeKeys: snapshot.keys,
+    selectedGroup: snapshot.group,
     select,
+    selectNodes,
     linkSelected: link.mutate,
     unlinkSelected: unlink.mutate,
     isLinking: link.isPending || unlink.isPending,

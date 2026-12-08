@@ -61,6 +61,8 @@ const NODE_KEY_USERDATA = 'cascadiaPartKey'
 
 /** Stable empty default, so a viewer without visibility state does not re-run the effect. */
 const NO_HIDDEN_KEYS: Array<string> = []
+/** Stable empty default for the selection highlight, for the same reason. */
+const NO_SELECTED_KEYS: Array<string> = []
 
 /**
  * Marks the object a model hangs from, so the measure tool can tell model
@@ -236,7 +238,7 @@ export function CADModel({
   renderOrder = 0,
   hiddenNodeKeys = NO_HIDDEN_KEYS,
   soloNodeKey = null,
-  selectedNodeKey = null,
+  selectedNodeKeys = NO_SELECTED_KEYS,
   hoveredNodeKey = null,
   onNodePointerMove,
   onNodePointerOut,
@@ -262,8 +264,12 @@ export function CADModel({
   hiddenNodeKeys?: Array<string>
   /** When set, the only part drawn. */
   soloNodeKey?: string | null
-  /** Part drawn as selected, by node key. */
-  selectedNodeKey?: string | null
+  /**
+   * Parts drawn as selected, by node key. A single part is one key; a grouping
+   * row in the part tree selects every occurrence below it, so the same
+   * treatment is applied to each key in the list.
+   */
+  selectedNodeKeys?: Array<string>
   /** Part drawn as hovered, by node key. */
   hoveredNodeKey?: string | null
   /**
@@ -598,7 +604,8 @@ export function CADModel({
   // effect second in the same commit.
   useEffect(() => {
     if (!gltfScene) return
-    if (selectedNodeKey === null && hoveredNodeKey === null) return
+    const selected = new Set(selectedNodeKeys)
+    if (selected.size === 0 && hoveredNodeKey === null) return
 
     const restore: Array<() => void> = []
 
@@ -607,7 +614,7 @@ export function CADModel({
 
       const key: unknown = child.userData[NODE_KEY_USERDATA]
       const tone =
-        key === selectedNodeKey
+        typeof key === 'string' && selected.has(key)
           ? HIGHLIGHT.selected
           : key === hoveredNodeKey
             ? HIGHLIGHT.hovered
@@ -634,7 +641,7 @@ export function CADModel({
     }
   }, [
     gltfScene,
-    selectedNodeKey,
+    selectedNodeKeys,
     hoveredNodeKey,
     // Everything the material effect above rebuilds materials for, so the
     // highlight is re-applied on top of the new ones rather than lost.

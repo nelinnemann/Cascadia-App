@@ -8,7 +8,7 @@ import { isBomRowPart, isPlmPart } from './cad-node-part'
  * The part tree the viewer's structure panel renders, built from the nodes'
  * instance paths and ordered so the parts a reader can act on come first.
  *
- * Two things happen after the hierarchy is derived from `CadModelNode.path`:
+ * Three things happen after the hierarchy is derived from `CadModelNode.path`:
  *
  * 1. **Local solids are bucketed.** A native DWG's model is mostly anonymous
  *    leaf geometry (`Solid3D#4B0`): real, selectable, and not a part of
@@ -19,6 +19,14 @@ import { isBomRowPart, isPlmPart } from './cad-node-part'
  *    component row; everything else is local. Components sort before local
  *    rows at every level, stably, so the converter's own order is the tiebreak
  *    and the tree does not reshuffle between renders.
+ * 3. **Uniform anonymous chains are merged.** A native DWG's pointer tree
+ *    carries converter names (`*U32`, `Solid3D#2455`, block names) above the
+ *    parts the drawing's own BOM names. When every leaf below such a run of
+ *    single-child grouping rows is the same part, the run is one row labelled
+ *    with that part (`ISO 657-SQ PIPE`) instead of two or more anonymous
+ *    layers the reader cannot act on. The occurrences stay as its children,
+ *    and a mixed subtree keeps its hierarchy: only a subtree whose leaves all
+ *    resolve to one identity is touched.
  *
  * Pure functions and data only: no React, so the rules above are unit-testable
  * without a DOM.
@@ -47,6 +55,14 @@ export interface PartTreeItem {
   matchText: string
   /** The synthetic "Local solids" bucket, not a path-derived grouping row. */
   synthetic?: boolean
+  /**
+   * Converter path this row replaced, when it is a merged chain
+   * (`*U32 / Solid3D#2455`). Shown as the row's title, so the technical
+   * address the drawing used is still one hover away.
+   */
+  technicalPath?: string
+  /** True when this grouping row stands in for a uniform anonymous chain. */
+  merged?: boolean
 }
 
 export interface PartTree {
@@ -95,13 +111,176 @@ export function isResolvedComponent(
   return isPlmPart(node.part)
 }
 
+/**
+ * The single identity a group of leaves must share to be merged into one row.
+ *
+ * A virtual part is the snapshot row it came from - the row key where the
+ * connector wrote one, its number and name otherwise. A PLM part is the item
+ * behind it: the item id (or master id) keeps two revisions of a part apart,
+ * and number plus name is only the fallback for a candidate that carries
+ * neither.
+ */
+export function partIdentity(node: CadModelNode): string | null {
+  const part = node.part
+  if (part === null) return null
+  if (isBomRowPart(part)) {
+    return `bom:${part.rowKey ?? `${part.number}\u0000${part.name}`}`
+  }
+  if (part.itemId.length > 0) return `plm:${part.itemId}`
+  if (part.masterId.length > 0) return `plm:${part.masterId}`
+  return `plm:${part.itemNumber}\u0000${part.name ?? ''}`
+}
+
+/** The label a merged row takes: the part's name, as the drawing names it. */
+export function partLabel(part: NonNullable<CadModelNode['part']>): string {
+  if (isBomRowPart(part)) return part.name.length > 0 ? part.name : part.number
+  const name = part.name ?? ''
+  return name.length > 0 ? `${part.itemNumber} ${name}` : part.itemNumber
+}
+
+/**
+ * Every selectable leaf key in a row's subtree, in render order.
+ *
+ * This is what a grouping row selects: clicking "ISO 657-SQ PIPE" highlights
+ * all six occurrences, and clicking "Local solids (85)" highlights the local
+ * solids it wraps.
+ */
+export function descendantNodeKeys(item: PartTreeItem): Array<string> {
+  const keys: Array<string> = []
+  const visit = (row: PartTreeItem): void => {
+    if (row.node !== null) keys.push(row.node.nodeKey)
+    for (const child of row.children) visit(child)
+  }
+  visit(item)
+  return keys
+}
+
 /** Components first, local rows last. Stable: the incoming order is tiebreak. */
 function rank(item: PartTreeItem): number {
   return item.resolvedCount > 0 ? 0 : 1
 }
 
+/** The part every leaf in a row's subtree resolved to, or null when mixed. */
+function uniformPartOf(item: PartTreeItem): {
+  identity: string
+  part: NonNullable<CadModelNode['part']>
+} | null {
+  let identity: string | null = null
+  let part: NonNullable<CadModelNode['part']> | null = null
+  let leaves = 0
+  let uniform = true
+  const visit = (row: PartTreeItem): void => {
+    if (!uniform) return
+    if (row.node !== null) {
+      const leafIdentity = partIdentity(row.node)
+      const leafPart = row.node.part
+      if (leafIdentity === null || leafPart === null) {
+        uniform = false
+        return
+      }
+      if (identity === null) {
+        identity = leafIdentity
+        part = leafPart
+      } else if (identity !== leafIdentity) {
+        uniform = false
+        return
+      }
+      leaves += 1
+      return
+    }
+    for (const child of row.children) visit(child)
+  }
+  visit(item)
+  if (!uniform || leaves === 0 || identity === null || part === null)
+    return null
+  return { identity, part }
+}
+
 /**
- * Build the tree, bucket the local solids, then rank every level.
+ * The run of single-child anonymous grouping rows starting at `item`.
+ *
+ * The chain ends at the row whose children are leaves (or at a row with more
+ * than one child); a merge uses only chains of at least two rows, because a
+ * chain of one is already a single grouping layer and relabelling it would
+ * rename the XREF/root rows that carry the reader's own assembly identity.
+ */
+function anonymousChainOf(item: PartTreeItem): Array<PartTreeItem> {
+  const chain: Array<PartTreeItem> = [item]
+  let current = item
+  for (;;) {
+    if (current.children.length !== 1) break
+    const only = current.children[0]
+    if (!only || only.node !== null || only.synthetic === true) break
+    chain.push(only)
+    current = only
+  }
+  return chain
+}
+
+/**
+ * Merge every uniform run of anonymous grouping rows into one named row.
+ *
+ * Runs are found depth-first, so a chain nested under an XREF group collapses
+ * the same way a top-level one does. The merged row keeps the outermost row's
+ * id (expansion state survives), the leaves keep their ids and node keys
+ * (picking survives), and the row's `technicalPath` records the converter
+ * names it replaced.
+ */
+function mergeUniformChains(
+  roots: Array<PartTreeItem>,
+  byId: Map<string, PartTreeItem>,
+): void {
+  const visit = (item: PartTreeItem): void => {
+    if (item.node === null && item.synthetic !== true) {
+      const uniform = uniformPartOf(item)
+      if (uniform !== null) {
+        const chain = anonymousChainOf(item)
+        const innermost = chain[chain.length - 1]
+        const leaves = innermost?.children ?? []
+        // Only a chain of two or more anonymous rows is worth collapsing, and
+        // it must end on the occurrences themselves - the rows a reader still
+        // needs to reach. Anything else keeps the converter's hierarchy.
+        if (
+          chain.length >= 2 &&
+          leaves.length > 0 &&
+          leaves.every((child) => child.node !== null)
+        ) {
+          const technicalPath = chain.map((row) => row.label).join(' / ')
+          const label = partLabel(uniform.part)
+          for (const inner of chain.slice(1)) byId.delete(inner.id)
+          for (const leaf of leaves) {
+            leaf.parentId = item.id
+            leaf.depth = item.depth + 1
+          }
+          item.label = label
+          item.technicalPath = technicalPath
+          item.merged = true
+          item.children = leaves
+          // Search keeps finding the row by both identities: the part it now
+          // shows and the converter path it used to show.
+          item.matchText = [
+            label,
+            technicalPath,
+            uniform.part.name ?? '',
+            isBomRowPart(uniform.part)
+              ? `${uniform.part.number} ${uniform.part.quantity ?? ''}`
+              : uniform.part.itemNumber,
+            ...leaves.map((leaf) => leaf.matchText),
+          ]
+            .join(' ')
+            .toLowerCase()
+          return
+        }
+      }
+    }
+    for (const child of item.children) visit(child)
+  }
+  for (const root of roots) visit(root)
+}
+
+/**
+ * Build the tree, bucket the local solids, rank every level, then merge the
+ * uniform anonymous chains.
  *
  * `hasItemCandidates` is what tells a virtual BOM row part apart from a local
  * one for ordering; it is the read's candidate list length, not a node field.
@@ -256,6 +435,11 @@ export function buildPartTree(
     for (const item of items) order(item.children)
   }
   order(roots)
+
+  // ---- Collapse uniform anonymous chains ---------------------------------
+  // Counts and ranks are final by now and a merge keeps both: it only moves
+  // leaves up under the outermost row they already belonged to.
+  mergeUniformChains(roots, byId)
 
   return { roots, byId, byKey }
 }

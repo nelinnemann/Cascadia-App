@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CADViewer } from './CADViewer'
 import { CADViewerToolbar } from './CADViewerToolbar'
 import { CADPartTree } from './CADPartTree'
@@ -13,6 +13,9 @@ import type { CADFileEntry } from './cad-types'
 import type { CADSelectionState } from './useCADSelectionState'
 import type { CADViewerState } from './useCADViewerState'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/ContextMenu'
+
+/** Stable empty selection default, so a viewer without one does not re-render. */
+const NO_SELECTED_KEYS: Array<string> = []
 
 /**
  * The viewport itself: the focusable container, its floating toolbar, and the
@@ -56,11 +59,27 @@ export function CADViewerSurface({
   // resize the canvas (the tree is navigated while the model stays in frame).
   const [isPartTreeOpen, setPartTreeOpen] = useState(false)
   const canShowPartTree = selection?.selectable ?? false
+  const clearSelection = selection?.select
+
+  // Escape drops the selection, as it does in every CAD tool. It is bound
+  // while the model has something to select, and it must not fight the link
+  // dialog: Escape closes that first, and the selection underneath is not the
+  // thing being dismissed.
+  useEffect(() => {
+    if (!clearSelection || !canShowPartTree) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || isLinkDialogOpen) return
+      clearSelection(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [clearSelection, canShowPartTree, isLinkDialogOpen])
 
   const visibility: CADPartTreeVisibility = {
     hiddenNodeKeys: viewer.hiddenNodeKeys,
     soloNodeKey: viewer.soloNodeKey,
     onHide: viewer.hideNode,
+    onHideMany: viewer.hideNodes,
     onShowOnly: viewer.showOnlyNode,
     onShowAll: viewer.showAllNodes,
   }
@@ -110,7 +129,7 @@ export function CADViewerSurface({
         measureEnabled={viewer.measureMode}
         hiddenNodeKeys={viewer.hiddenNodeKeys}
         soloNodeKey={viewer.soloNodeKey}
-        selectedNodeKey={selection?.selectedNodeKey ?? null}
+        selectedNodeKeys={selection?.selectedNodeKeys ?? NO_SELECTED_KEYS}
         onNodeSelect={selection?.selectable ? selection.select : undefined}
         onLoad={viewer.onModelLoad}
         onError={(error) =>

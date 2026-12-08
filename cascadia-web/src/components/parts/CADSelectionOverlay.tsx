@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Link2,
   MousePointerClick,
+  X,
 } from 'lucide-react'
 import type { CADPartTreeVisibility } from './CADPartTree'
 import type { CADSelectionState } from './useCADSelectionState'
@@ -47,6 +48,11 @@ export function CADSelectionCaption({
 }: {
   selection: CADSelectionState
 }) {
+  // A grouping row in the part tree selects several parts at once. There is
+  // no single part to name, so the caption summarizes the group instead.
+  if (selection.selectedGroup) {
+    return <CADSelectionGroupCaption selection={selection} />
+  }
   const node = selection.selectedNode
   if (!node) return null
   // An unmatched node is not a finding about the part the user clicked — it is
@@ -106,6 +112,94 @@ export function CADSelectionCaption({
 }
 
 /**
+ * What a group selection is, from the parts it contains.
+ *
+ * A merged uniform chain (A) is every occurrence of one part, so the caption
+ * can say "6 × ISO 657-SQ PIPE — BOM parts". A mixed group (an XREF group, the
+ * Local solids bucket) has no single part to name, so it is named by the row
+ * the reader clicked and counted instead.
+ */
+function CADSelectionGroupCaption({
+  selection,
+}: {
+  selection: CADSelectionState
+}) {
+  const group = selection.selectedGroup
+  if (!group) return null
+  const keys = new Set(selection.selectedNodeKeys)
+  const nodes = selection.nodes.filter((node) => keys.has(node.nodeKey))
+  const total = nodes.length
+  const firstPart = nodes[0]?.part ?? null
+  const uniform =
+    total > 0 &&
+    nodes.every(
+      (node) =>
+        node.part !== null &&
+        (firstPart === null
+          ? false
+          : isBomRowPart(firstPart) && isBomRowPart(node.part)
+            ? node.part.rowKey === firstPart.rowKey
+            : isPlmPart(firstPart) &&
+              isPlmPart(node.part) &&
+              node.part.itemId === firstPart.itemId),
+    )
+  const resolved = nodes.filter((node) => node.part !== null).length
+
+  let title = group.label
+  let detail = `${total} ${total === 1 ? 'part' : 'parts'} selected`
+  let badge: string | null = null
+  if (uniform && isBomRowPart(firstPart)) {
+    title = `${total} \u00D7 ${firstPart.name}`
+    detail = 'drawing BOM parts'
+    badge = 'BOM'
+  } else if (uniform && isPlmPart(firstPart)) {
+    title = `${total} \u00D7 ${firstPart.itemNumber}`
+    detail = firstPart.name ?? 'linked parts'
+    badge = 'linked'
+  } else if (total > 0) {
+    detail = `${total} ${total === 1 ? 'part' : 'parts'} \u00B7 ${resolved} resolved`
+  }
+
+  return (
+    <div
+      className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[min(32rem,calc(100%-2rem))] bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm px-3 py-2 rounded-lg shadow-lg"
+      data-testid="cad-selection-group-caption"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+          {title}
+        </span>
+        {badge !== null && (
+          <span
+            className="inline-flex shrink-0 items-center rounded bg-cyan-500/15 px-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
+            title={
+              badge === 'BOM'
+                ? 'Parts from the drawing BOM snapshot - no PDM item'
+                : 'Linked PDM parts'
+            }
+          >
+            {badge}
+          </span>
+        )}
+        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+          {detail}
+        </span>
+        <button
+          type="button"
+          onClick={() => selection.select(null)}
+          aria-label="Clear selection"
+          title="Clear selection"
+          className="ml-1 shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          data-testid="cad-selection-group-clear"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
  * The right-click menu for the selected part.
  *
  * Acts on the *selection* rather than on a separate right-click target,
@@ -127,8 +221,64 @@ export function CADSelectionMenu({
 }) {
   const navigate = useNavigate()
   const node = selection.selectedNode
+  const group = selection.selectedGroup
 
   if (!node) {
+    if (group) {
+      // A group selection is several parts: linking and copying are one-part
+      // operations, so the menu offers the two things it can do as a group.
+      return (
+        <ContextMenuContent className="max-w-xs">
+          <ContextMenuLabel className="truncate">
+            {group.label}
+          </ContextMenuLabel>
+          <ContextMenuSeparator />
+          <ContextMenuItem disabled>
+            <MousePointerClick className="mr-1.5 h-3.5 w-3.5" />
+            {selection.selectedNodeKeys.length} parts selected
+          </ContextMenuItem>
+          {visibility && (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                data-testid="cad-selection-group-hide"
+                onClick={() => {
+                  if (visibility.onHideMany) {
+                    visibility.onHideMany(selection.selectedNodeKeys)
+                  } else {
+                    for (const key of selection.selectedNodeKeys) {
+                      visibility.onHide(key)
+                    }
+                  }
+                }}
+              >
+                <EyeOff className="mr-1.5 h-3.5 w-3.5" />
+                Hide these parts
+              </ContextMenuItem>
+              <ContextMenuItem
+                data-testid="cad-selection-group-show-all"
+                disabled={
+                  visibility.hiddenNodeKeys.length === 0 &&
+                  visibility.soloNodeKey === null
+                }
+                onClick={visibility.onShowAll}
+              >
+                <Eye className="mr-1.5 h-3.5 w-3.5" />
+                Show all parts
+              </ContextMenuItem>
+            </>
+          )}
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            data-testid="cad-selection-group-clear-menu"
+            onClick={() => selection.select(null)}
+          >
+            <X className="mr-1.5 h-3.5 w-3.5" />
+            Clear selection
+          </ContextMenuItem>
+        </ContextMenuContent>
+      )
+    }
     return (
       <ContextMenuContent>
         <ContextMenuItem disabled>

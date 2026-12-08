@@ -16,7 +16,7 @@ import {
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
 import type { CADSelectionState } from './useCADSelectionState'
 import { isBomRowPart } from './cad-node-part'
-import { buildPartTree } from './part-tree-order'
+import { buildPartTree, descendantNodeKeys } from './part-tree-order'
 import type { PartTreeItem } from './part-tree-order'
 import { Button } from '@/components/ui'
 
@@ -30,8 +30,10 @@ import { Button } from '@/components/ui'
  * no extra query — and a leaf row is a node, addressed by its glTF `nodeKey`,
  * which is exactly what `selection.select` and the canvas highlight use.
  *
- * Rows above the leaves are assemblies: they expand/collapse and are not
- * selectable. Selection can arrive from the canvas too, so the panel expands
+ * Rows above the leaves are grouping rows. A grouping row selects every part
+ * below it - clicking "ISO 657-SQ PIPE" highlights all six occurrences, and an
+ * XREF group selects its whole subtree - while its chevron only expands and
+ * collapses it. Selection can arrive from the canvas too, so the panel expands
  * the selected leaf's ancestors and scrolls it into view.
  *
  * The tree starts fully collapsed: a native DWG's structure runs to hundreds of
@@ -43,6 +45,8 @@ export interface CADPartTreeVisibility {
   hiddenNodeKeys: Array<string>
   soloNodeKey: string | null
   onHide: (nodeKey: string) => void
+  /** Hide a whole group selection in one update; falls back to `onHide`. */
+  onHideMany?: (nodeKeys: Array<string>) => void
   onShowOnly: (nodeKey: string) => void
   onShowAll: () => void
 }
@@ -161,6 +165,17 @@ export function CADPartTree({
 
   const partCount = nodes.length
   const selectedNode = selection.selectedNode
+  const selectedGroup = selection.selectedGroup
+
+  // A grouping row's click selects its whole subtree; its chevron alone
+  // expands it. Keeping the two on separate targets is what lets a reader
+  // highlight all six occurrences without opening the row first.
+  const selectGroup = (item: PartTreeItem): void => {
+    const keys = descendantNodeKeys(item)
+    if (keys.length > 0) {
+      selection.selectNodes(keys, { id: item.id, label: item.label })
+    }
+  }
 
   return (
     <aside
@@ -310,6 +325,68 @@ export function CADPartTree({
             </div>
           )}
 
+          {!selectedNode && selectedGroup && (
+            <div
+              className="flex shrink-0 items-center gap-1 border-b border-slate-200 px-2 py-1.5 text-[11px] dark:border-slate-700"
+              data-testid="cad-part-tree-group-actions"
+            >
+              <span
+                className="min-w-0 flex-1 truncate text-slate-500 dark:text-slate-400"
+                title={selectedGroup.label}
+              >
+                {selectedGroup.label}{' '}
+                <span className="tabular-nums">
+                  ({selection.selectedNodeKeys.length})
+                </span>
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 px-1.5 text-[11px]"
+                onClick={visibility.onShowAll}
+                disabled={!hasHiddenOrSolo}
+                title="Show all parts"
+                data-testid="cad-part-tree-group-show-all"
+              >
+                <Eye className="h-3 w-3" />
+                All
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 px-1.5 text-[11px]"
+                onClick={() => {
+                  if (visibility.onHideMany) {
+                    visibility.onHideMany(selection.selectedNodeKeys)
+                  } else {
+                    for (const key of selection.selectedNodeKeys) {
+                      visibility.onHide(key)
+                    }
+                  }
+                }}
+                title="Hide all parts in this group"
+                data-testid="cad-part-tree-group-hide"
+              >
+                <EyeOff className="h-3 w-3" />
+                Hide
+              </Button>
+              {/* Showing only a group means isolating several subtrees at
+                  once, which the viewer's single-solo state cannot express;
+                  a single part still gets it from its own action bar. */}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 px-1.5 text-[11px]"
+                disabled
+                title="Show only is available for a single part"
+                data-testid="cad-part-tree-group-show-only"
+              >
+                <Eye className="h-3 w-3" />
+                Only
+              </Button>
+            </div>
+          )}
+
           <div
             className="min-h-0 flex-1 overflow-auto py-1"
             role="tree"
@@ -325,6 +402,9 @@ export function CADPartTree({
                 const node = item.node
                 const isSelected =
                   node !== null && node.nodeKey === selectedNodeKey
+                const isGroupSelected =
+                  node === null && selectedGroup?.id === item.id
+                const rowSelected = isSelected || isGroupSelected
                 const hiddenRow =
                   node !== null &&
                   (hiddenKeys.has(node.nodeKey) ||
@@ -340,38 +420,70 @@ export function CADPartTree({
                     onContextMenu={
                       // Let the shared context menu open (it owns Link / Open /
                       // Copy); it reads the selection, so set that first.
-                      node ? () => selection.select(node.nodeKey) : undefined
+                      node
+                        ? () => selection.select(node.nodeKey)
+                        : () => selectGroup(item)
                     }
                     className={`group flex h-7 items-center pr-1 text-xs ${
-                      isSelected
+                      rowSelected
                         ? 'bg-cyan-600/20 text-slate-900 dark:bg-cyan-500/25 dark:text-white'
                         : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
                     }${hiddenRow ? ' opacity-40' : ''}`}
                     style={{ paddingLeft: `${4 + item.depth * 12}px` }}
                   >
                     {node === null ? (
-                      <button
-                        type="button"
-                        role="treeitem"
-                        aria-level={item.depth + 1}
-                        aria-expanded={expanded.has(item.id)}
-                        onClick={() => toggleExpanded(item.id)}
-                        className="flex min-w-0 flex-1 items-center gap-1 pr-1 text-left text-[12px] font-medium text-slate-600 dark:text-slate-300"
-                        title={item.label}
-                        data-testid="cad-part-tree-assembly"
-                      >
-                        {expanded.has(item.id) ? (
-                          <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-                        ) : (
-                          <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
-                        )}
-                        <span className="truncate">{item.label}</span>
-                        {!item.synthetic && (
-                          <span className="ml-auto shrink-0 text-[10px] font-normal text-slate-400 dark:text-slate-500">
-                            {item.partCount}
-                          </span>
-                        )}
-                      </button>
+                      <div className="flex min-w-0 flex-1 items-center gap-1 pr-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(item.id)}
+                          aria-label={
+                            expanded.has(item.id)
+                              ? 'Collapse group'
+                              : 'Expand group'
+                          }
+                          aria-expanded={expanded.has(item.id)}
+                          title={
+                            expanded.has(item.id)
+                              ? 'Collapse group'
+                              : 'Expand group'
+                          }
+                          data-testid="cad-part-tree-group-toggle"
+                          className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                        >
+                          {expanded.has(item.id) ? (
+                            <ChevronDown className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3 shrink-0" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          role="treeitem"
+                          aria-level={item.depth + 1}
+                          aria-expanded={expanded.has(item.id)}
+                          aria-selected={isGroupSelected}
+                          onClick={() => selectGroup(item)}
+                          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[12px] font-medium text-slate-600 dark:text-slate-300"
+                          title={
+                            item.technicalPath !== undefined
+                              ? `${item.technicalPath} — merged to ${item.label}`
+                              : item.label
+                          }
+                          aria-description={
+                            item.technicalPath !== undefined
+                              ? `CAD path ${item.technicalPath}`
+                              : undefined
+                          }
+                          data-testid="cad-part-tree-assembly"
+                        >
+                          <span className="truncate">{item.label}</span>
+                          {!item.synthetic && (
+                            <span className="ml-auto shrink-0 text-[10px] font-normal text-slate-400 dark:text-slate-500">
+                              {item.partCount}
+                            </span>
+                          )}
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"

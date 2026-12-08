@@ -153,14 +153,16 @@ interface CADViewerProps {
   /** Node key of the only part drawn, when one is isolated. */
   soloNodeKey?: string | null
   /**
-   * The part of the assembly drawn as selected, by glTF node key.
+   * The parts of the assembly drawn as selected, by glTF node key.
    *
    * Selection is the caller's state, not the viewer's: the part number it
    * resolves to is shown outside the canvas and drives navigation, so the
    * viewer would only be holding it on someone else's behalf. Hover is the
-   * opposite and stays here — nothing above the canvas acts on it.
+   * opposite and stays here — nothing above the canvas acts on it. A grouping
+   * row in the part tree selects every part below it, so this is a list: one
+   * key for a single part, many for a group.
    */
-  selectedNodeKey?: string | null
+  selectedNodeKeys?: Array<string>
   /**
    * Called when a part is picked, by left- or right-click, with the node key —
    * or with null when the click landed on nothing.
@@ -185,6 +187,8 @@ interface SlotState {
   message: string | null
 }
 
+/** Stable empty selection default, so an unselected viewer re-renders nothing. */
+const NO_SELECTED_KEYS: Array<string> = []
 const IDLE_SLOT: SlotState = { status: 'idle', bounds: null, message: null }
 const LOADING_SLOT: SlotState = {
   status: 'loading',
@@ -237,7 +241,7 @@ export const CADViewer = forwardRef<CADViewerHandle, CADViewerProps>(
       measureEnabled = false,
       hiddenNodeKeys,
       soloNodeKey = null,
-      selectedNodeKey = null,
+      selectedNodeKeys = NO_SELECTED_KEYS,
       onNodeSelect,
       onLoad,
       onError,
@@ -697,7 +701,9 @@ export const CADViewer = forwardRef<CADViewerHandle, CADViewerProps>(
                   hiddenNodeKeys={hiddenNodeKeys}
                   soloNodeKey={soloNodeKey}
                   renderOrder={layer.slot === 'A' ? 0 : 1}
-                  selectedNodeKey={selectable ? selectedNodeKey : null}
+                  selectedNodeKeys={
+                    selectable ? selectedNodeKeys : NO_SELECTED_KEYS
+                  }
                   hoveredNodeKey={hoverEnabled ? hoveredNodeKey : null}
                   onNodePointerMove={
                     hoverEnabled ? (key) => setHoveredNodeKey(key) : undefined
