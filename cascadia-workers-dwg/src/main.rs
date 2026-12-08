@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 //! Test-only DWG/DXF to GLB converter built on `acadrust`.
@@ -387,7 +387,7 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "unknown panic".to_string())
 }
 
-// ── Phase A feasibility probe: DWG block/insert/attribute/XDATA structure ────
+// â”€â”€ Phase A feasibility probe: DWG block/insert/attribute/XDATA structure â”€â”€â”€â”€
 
 struct BlockIdentity {
     count: u32,
@@ -423,7 +423,7 @@ fn dump_structure(path: &Path) -> Result<Value, String> {
                 .entry(insert.block_name.clone())
                 .or_insert_with(|| BlockIdentity {
                     count: 0,
-                    anonymous: record.map(|r| r.flags.is_anonymous()).unwrap_or(false),
+                    anonymous: record.map(|r| r.is_anonymous()).unwrap_or(false),
                     description: record.map(|r| r.description.clone()).unwrap_or_default(),
                     has_attributes: false,
                     tags: BTreeSet::new(),
@@ -622,7 +622,7 @@ fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> V
     json!({
         "name": record.name,
         "handle": handle_json(record.handle),
-        "anonymous": record.flags.is_anonymous(),
+        "anonymous": record.is_anonymous(),
         "units": record.units,
         "description": record.description,
         "entity_count": record.entity_handles.len(),
