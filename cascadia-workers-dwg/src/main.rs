@@ -12,12 +12,14 @@
 //! (`export_document_by_entity` + `assemble_glb`). `--flat` uses the single
 //! flattened scene (`export_document`) instead.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use acadrust::io::export::gltf::{
     assemble_glb, export_document, export_document_by_entity, AssemblyNode, GlbExport, GlbOptions,
 };
+use acadrust::xdata::XDataValue;
 use acadrust::{CadDocument, DwgReader, DxfReader, EntityType, Handle};
 use serde_json::{json, Value};
 
@@ -42,6 +44,39 @@ struct Converted {
 }
 
 fn main() {
+    // Feasibility probe (Phase A): dump the DWG's block/insert/attribute/XDATA
+    // structure without converting it, for deciding whether the native path can
+    // name glTF nodes like the structured OCCT writer does.
+    if std::env::args().nth(1).as_deref() == Some("--dump-structure") {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        if rest.len() != 2 {
+            eprintln!("usage: cascadia-dwg-converter --dump-structure <input .dwg> <output .json>");
+            std::process::exit(2);
+        }
+        match dump_structure(Path::new(&rest[0])) {
+            Ok(value) => {
+                match serde_json::to_string_pretty(&value)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| {
+                        std::fs::write(&rest[1], text).map_err(|error| error.to_string())
+                    }) {
+                    Ok(()) => {
+                        println!("structure written to {}", rest[1]);
+                        return;
+                    }
+                    Err(message) => {
+                        eprintln!("cannot write {}: {message}", rest[1]);
+                        std::process::exit(2);
+                    }
+                }
+            }
+            Err(message) => {
+                eprintln!("dump-structure failed: {message}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let args = match parse_args() {
         Ok(args) => args,
         Err(message) => {
@@ -350,6 +385,229 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
         .map(|text| text.to_string())
         .or_else(|| panic.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "unknown panic".to_string())
+}
+
+// ── Phase A feasibility probe: DWG block/insert/attribute/XDATA structure ────
+
+struct BlockIdentity {
+    count: u32,
+    anonymous: bool,
+    description: String,
+    has_attributes: bool,
+    tags: BTreeSet<String>,
+    values: BTreeSet<String>,
+    xdata_apps: BTreeSet<String>,
+}
+
+fn dump_structure(path: &Path) -> Result<Value, String> {
+    let doc = read_caught(path)?;
+    let mut budget: u32 = 20_000;
+    let mut model_space = Vec::new();
+    for entity in doc.model_space_entities() {
+        model_space.push(entity_summary(&doc, entity, 0, &mut budget));
+        if budget == 0 {
+            break;
+        }
+    }
+
+    let mut blocks = Vec::new();
+    for record in doc.block_records.iter() {
+        blocks.push(block_summary(&doc, record));
+    }
+
+    let mut identities: BTreeMap<String, BlockIdentity> = BTreeMap::new();
+    for entity in doc.model_space_entities() {
+        if let EntityType::Insert(insert) = entity {
+            let record = doc.block_records.get(&insert.block_name);
+            let entry = identities
+                .entry(insert.block_name.clone())
+                .or_insert_with(|| BlockIdentity {
+                    count: 0,
+                    anonymous: record.map(|r| r.flags.is_anonymous()).unwrap_or(false),
+                    description: record.map(|r| r.description.clone()).unwrap_or_default(),
+                    has_attributes: false,
+                    tags: BTreeSet::new(),
+                    values: BTreeSet::new(),
+                    xdata_apps: BTreeSet::new(),
+                });
+            entry.count += 1;
+            for attribute in &insert.attributes {
+                entry.has_attributes = true;
+                entry.tags.insert(attribute.tag.clone());
+                entry.values.insert(attribute.value.clone());
+            }
+            for xdata_record in insert.common.extended_data.records() {
+                entry.xdata_apps.insert(xdata_record.application_name.clone());
+            }
+        }
+    }
+    let identities_json: Vec<Value> = identities
+        .into_iter()
+        .map(|(name, identity)| {
+            json!({
+                "block_name": name,
+                "insert_count": identity.count,
+                "anonymous": identity.anonymous,
+                "block_description": identity.description,
+                "has_attributes": identity.has_attributes,
+                "attribute_tags": identity.tags.into_iter().collect::<Vec<_>>(),
+                "attribute_values_sample": identity.values.into_iter().take(40).collect::<Vec<_>>(),
+                "xdata_apps": identity.xdata_apps.into_iter().collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "file": path.display().to_string(),
+        "model_space_entity_count": doc.model_space_entities().count(),
+        "block_record_count": doc.block_records.len(),
+        "model_space": model_space,
+        "block_records": blocks,
+        "top_level_insert_identity": identities_json,
+    }))
+}
+
+fn entity_kind(entity: &EntityType) -> String {
+    let debug = format!("{entity:?}");
+    debug.split('(').next().unwrap_or("entity").to_string()
+}
+
+fn xdata_json(data: &acadrust::xdata::ExtendedData) -> Value {
+    let mut records = Vec::new();
+    for record in data.records() {
+        let values: Vec<Value> = record
+            .values
+            .iter()
+            .map(|value| match value {
+                XDataValue::String(text)
+                | XDataValue::ControlString(text)
+                | XDataValue::LayerName(text) => json!(text),
+                XDataValue::BinaryData(bytes) => json!({ "binary_len": bytes.len() }),
+                XDataValue::Handle(handle) => json!(format!("{handle:?}")),
+                XDataValue::Point3D(point)
+                | XDataValue::Position3D(point)
+                | XDataValue::Displacement3D(point)
+                | XDataValue::Direction3D(point) => json!([point.x, point.y, point.z]),
+                XDataValue::Real(value)
+                | XDataValue::Distance(value)
+                | XDataValue::ScaleFactor(value) => json!(value),
+                XDataValue::Integer16(value) => json!(value),
+                XDataValue::Integer32(value) => json!(value),
+            })
+            .collect();
+        records.push(json!({
+            "application": record.application_name,
+            "values": values,
+        }));
+    }
+    json!(records)
+}
+
+fn entity_summary(
+    doc: &CadDocument,
+    entity: &EntityType,
+    depth: u32,
+    budget: &mut u32,
+) -> Value {
+    if *budget == 0 {
+        return json!({ "truncated": true });
+    }
+    *budget -= 1;
+    let common = entity.common();
+    let mut summary = json!({
+        "kind": entity_kind(entity),
+        "handle": format!("{:?}", common.handle),
+        "layer": common.layer,
+    });
+    let xdata = xdata_json(&common.extended_data);
+    if xdata.as_array().map(|items| !items.is_empty()).unwrap_or(false) {
+        summary["xdata"] = xdata;
+    }
+    if let Some(dictionary) = common.xdictionary_handle {
+        summary["xdictionary"] = json!(format!("{dictionary:?}"));
+    }
+    if let EntityType::Insert(insert) = entity {
+        summary["block"] = json!(insert.block_name);
+        summary["insert_point"] = json!([
+            insert.insert_point.x,
+            insert.insert_point.y,
+            insert.insert_point.z
+        ]);
+        summary["rotation"] = json!(insert.rotation);
+        summary["transform"] = json!(format!("{:?}", insert.get_transform()));
+        let attributes: Vec<Value> = insert
+            .attributes
+            .iter()
+            .map(|attribute| {
+                json!({
+                    "tag": attribute.tag,
+                    "value": attribute.value,
+                    "attdef_handle": format!("{:?}", attribute.attdef_handle),
+                    "handle": format!("{:?}", attribute.common.handle),
+                })
+            })
+            .collect();
+        if !attributes.is_empty() {
+            summary["attributes"] = json!(attributes);
+        }
+        if depth < 3 {
+            summary["child_entity_count"] = json!(doc.entities_in_block(&insert.block_name).count());
+            let mut children = Vec::new();
+            for child in doc.entities_in_block(&insert.block_name).take(400) {
+                children.push(entity_summary(doc, child, depth + 1, budget));
+                if *budget == 0 {
+                    break;
+                }
+            }
+            summary["children"] = json!(children);
+        }
+    }
+    summary
+}
+
+fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> Value {
+    let mut kinds: BTreeMap<String, u32> = BTreeMap::new();
+    let mut attdef_tags: Vec<String> = Vec::new();
+    let mut nested_inserts: Vec<Value> = Vec::new();
+    for handle in record.entity_handles.iter().take(1000) {
+        if let Some(entity) = doc.get_entity(*handle) {
+            *kinds.entry(entity_kind(entity)).or_insert(0) += 1;
+            match entity {
+                EntityType::AttributeDefinition(definition) => {
+                    attdef_tags.push(definition.tag.clone());
+                }
+                EntityType::Insert(insert) => {
+                    nested_inserts.push(json!({
+                        "block": insert.block_name,
+                        "handle": format!("{:?}", insert.common.handle),
+                        "attributes": insert
+                            .attributes
+                            .iter()
+                            .map(|attribute| json!({
+                                "tag": attribute.tag,
+                                "value": attribute.value,
+                            }))
+                            .collect::<Vec<_>>(),
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    json!({
+        "name": record.name,
+        "handle": format!("{:?}", record.handle),
+        "anonymous": record.flags.is_anonymous(),
+        "units": record.units,
+        "description": record.description,
+        "entity_count": record.entity_handles.len(),
+        "insert_reference_count": record.insert_handles.len(),
+        "base_point": [record.base_point.x, record.base_point.y, record.base_point.z],
+        "entity_kinds": kinds,
+        "attdef_tags": attdef_tags,
+        "nested_inserts": nested_inserts,
+        "has_xdictionary": doc.extension_dictionary_handle(record.handle).is_some(),
+    })
 }
 
 fn write_outputs(output: &Path, glb: &[u8], report: &Value) -> Result<(), String> {
