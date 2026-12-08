@@ -404,7 +404,7 @@ fn dump_structure(path: &Path) -> Result<Value, String> {
     let mut budget: u32 = 20_000;
     let mut model_space = Vec::new();
     for entity in doc.model_space_entities() {
-        model_space.push(entity_summary(&doc, entity, 0, &mut budget));
+        model_space.push(entity_summary(&doc, entity, 0, &[], &mut budget));
         if budget == 0 {
             break;
         }
@@ -467,6 +467,18 @@ fn dump_structure(path: &Path) -> Result<Value, String> {
     }))
 }
 
+/// A CAD handle in the three forms the join needs: acadrust's raw value, the
+/// uppercase hex text BricsCAD's `AcDbHandle::getIntoAsciiBuffer` writes (the
+/// connector's `rowEntities` path ids are read the same way), and the debug
+/// form the current GLB extras carry.
+fn handle_json(handle: Handle) -> Value {
+    json!({
+        "debug": format!("{handle:?}"),
+        "value": handle.value(),
+        "hex": format!("{:X}", handle.value()),
+    })
+}
+
 fn entity_kind(entity: &EntityType) -> String {
     let debug = format!("{entity:?}");
     debug.split('(').next().unwrap_or("entity").to_string()
@@ -507,6 +519,7 @@ fn entity_summary(
     doc: &CadDocument,
     entity: &EntityType,
     depth: u32,
+    chain: &[Handle],
     budget: &mut u32,
 ) -> Value {
     if *budget == 0 {
@@ -516,15 +529,18 @@ fn entity_summary(
     let common = entity.common();
     let mut summary = json!({
         "kind": entity_kind(entity),
-        "handle": format!("{:?}", common.handle),
+        "handle": handle_json(common.handle),
         "layer": common.layer,
     });
+    if !chain.is_empty() {
+        summary["insert_chain"] = json!(chain.iter().map(|handle| handle_json(*handle)).collect::<Vec<_>>());
+    }
     let xdata = xdata_json(&common.extended_data);
     if xdata.as_array().map(|items| !items.is_empty()).unwrap_or(false) {
         summary["xdata"] = xdata;
     }
     if let Some(dictionary) = common.xdictionary_handle {
-        summary["xdictionary"] = json!(format!("{dictionary:?}"));
+        summary["xdictionary"] = handle_json(dictionary);
     }
     if let EntityType::Insert(insert) = entity {
         summary["block"] = json!(insert.block_name);
@@ -542,8 +558,8 @@ fn entity_summary(
                 json!({
                     "tag": attribute.tag,
                     "value": attribute.value,
-                    "attdef_handle": format!("{:?}", attribute.attdef_handle),
-                    "handle": format!("{:?}", attribute.common.handle),
+                    "attdef_handle": handle_json(attribute.attdef_handle),
+                    "handle": handle_json(attribute.common.handle),
                 })
             })
             .collect();
@@ -552,9 +568,11 @@ fn entity_summary(
         }
         if depth < 3 {
             summary["child_entity_count"] = json!(doc.entities_in_block(&insert.block_name).count());
+            let mut child_chain = chain.to_vec();
+            child_chain.push(insert.common.handle);
             let mut children = Vec::new();
             for child in doc.entities_in_block(&insert.block_name).take(400) {
-                children.push(entity_summary(doc, child, depth + 1, budget));
+                children.push(entity_summary(doc, child, depth + 1, &child_chain, budget));
                 if *budget == 0 {
                     break;
                 }
@@ -569,9 +587,16 @@ fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> V
     let mut kinds: BTreeMap<String, u32> = BTreeMap::new();
     let mut attdef_tags: Vec<String> = Vec::new();
     let mut nested_inserts: Vec<Value> = Vec::new();
+    let mut entity_handles_sample: Vec<Value> = Vec::new();
     for handle in record.entity_handles.iter().take(1000) {
         if let Some(entity) = doc.get_entity(*handle) {
             *kinds.entry(entity_kind(entity)).or_insert(0) += 1;
+            if entity_handles_sample.len() < 40 {
+                entity_handles_sample.push(json!({
+                    "handle": handle_json(*handle),
+                    "kind": entity_kind(entity),
+                }));
+            }
             match entity {
                 EntityType::AttributeDefinition(definition) => {
                     attdef_tags.push(definition.tag.clone());
@@ -579,7 +604,7 @@ fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> V
                 EntityType::Insert(insert) => {
                     nested_inserts.push(json!({
                         "block": insert.block_name,
-                        "handle": format!("{:?}", insert.common.handle),
+                        "handle": handle_json(insert.common.handle),
                         "attributes": insert
                             .attributes
                             .iter()
@@ -596,7 +621,7 @@ fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> V
     }
     json!({
         "name": record.name,
-        "handle": format!("{:?}", record.handle),
+        "handle": handle_json(record.handle),
         "anonymous": record.flags.is_anonymous(),
         "units": record.units,
         "description": record.description,
@@ -604,6 +629,7 @@ fn block_summary(doc: &CadDocument, record: &acadrust::tables::BlockRecord) -> V
         "insert_reference_count": record.insert_handles.len(),
         "base_point": [record.base_point.x, record.base_point.y, record.base_point.z],
         "entity_kinds": kinds,
+        "entity_handles_sample": entity_handles_sample,
         "attdef_tags": attdef_tags,
         "nested_inserts": nested_inserts,
         "has_xdictionary": doc.extension_dictionary_handle(record.handle).is_some(),
