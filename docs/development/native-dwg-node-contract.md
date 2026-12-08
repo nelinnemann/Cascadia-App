@@ -281,8 +281,9 @@ category `cad_model`, latest version):
   `handles` chain matches. Order: **manual > handle > name(auto) > unmatched**. No writes/migration; BOM
   edits are picked up next read. (Optional later materialisation into `cad_model_node_links` keyed by
   `(assemblyMasterId,nodeKey)` if performance requires it.)
-- **`/cad-nodes`** gains optional `handles: string[]` and `resolution: "handle"`; absent snapshot → current
-  behaviour unchanged (STEP/legacy paths unaffected).
+- **`/cad-nodes`** gains optional `handles: string[]`, `resolution: "handle"` and (Phase E)
+  `resolution: "bom"` with a row-derived `part` plus the matched row echoed as `bomRow`; absent
+  snapshot → current behaviour unchanged (STEP/legacy paths unaffected).
 - **10272 depth story:** the 16 paths are all depth-1 handles in 10272.dwg. 10271's own children are inside
   10271 (a separate item/model with its own snapshot); 10272's BOM rows are exactly the five item edges
   plus extra xref rows shown in §6.5. Quantity is per row (`10292` ×5 → 5 paths/handles); no child content
@@ -313,15 +314,50 @@ item's latest BOM structure snapshot before the name matcher:
   `row ↔ N instance nodes`.
 - **Row → BOM candidate:** the existing matcher runs on the row's component
   `name` (then its `number` cell as fallback) against the assembly's existing
-  `bomCandidates`; a row that maps to no candidate leaves its nodes
-  `unmatched`, never guessed by name.
+  `bomCandidates`. A row that maps to a candidate resolves to it
+  (`resolution:"handle"`). A row that maps to **no** candidate becomes a
+  **virtual part**: the row itself is the part, at `resolution:"bom"` — see
+  8.1.1.
 - **Resolution order:** manual override > handle > name(auto) > unmatched;
-  `resolution: "handle"` is the new wire value, `handles` is echoed on each
-  node (`CadModelNode`), and `excluded`/`manual` still outrank the join.
+  `resolution: "handle"` is the Phase C wire value, `resolution: "bom"` the
+  Phase E one, `handles` is echoed on each node (`CadModelNode`), and
+  `excluded`/`manual` still outrank the join.
 - Tests: `cascadia-commons/src/vault/cad-nodes-handles.test.ts` (parser
-  tolerance, normalisation, prefix join, longest-prefix, ambiguity). DB-backed
-  integration tests run with the repository's existing isolated-test-DB pattern
-  when the app image is built; the web picking UI remains Phase E.
+  tolerance, normalisation, prefix join, longest-prefix, ambiguity) now also
+  covers the virtual-part matrix (8.1.1): a joined row with no candidate ->
+  `bom` + row-derived part + echo, a joined row that names a candidate ->
+  `handle`, manual/excluded precedence, absent or ambiguous snapshot unchanged.
+  The rules were extracted from the service into `resolveNodePart` so they run
+  without a database; DB-backed integration tests still need the repository's
+  isolated test database (`TEST_DATABASE_URL`).
+
+### 8.1.1 Row-derived virtual parts (Phase E)
+
+The native DWG BOM snapshot carries rows the PDM has no item for: a local
+solid's row, a subassembly whose item was never linked. Phase C left the nodes
+of such a row `unmatched`; Phase E makes the row itself the part.
+
+- **Wire shape:** `resolution: "bom"`; `part: { kind: "bomRow", name, number,
+  quantity?, rowKey? }` — no `itemId`/`masterId`/`revision` is invented, so
+  nothing can navigate to an item that does not exist. The matched row is
+  echoed on the node as `bomRow: { rowKey?, number, name, quantity? }` so a
+  client renders number/quantity without re-reading the snapshot.
+- **Rule order (unchanged):** manual > handle > name(auto) > unmatched, with
+  the virtual part inside the handle step: a joined row resolves to its BOM
+  candidate as `handle` when the matcher finds one, and to `bom` when it finds
+  none. A recorded `manual` link overrides a `bom` node exactly as it overrides
+  any other; a recorded `excluded` still wins over the row.
+- **Unchanged surfaces:** STEP/OCCT models have no `handles`, so no snapshot is
+  read and their `auto`/`unmatched` behaviour is what it was; a node whose chain
+  joins no row still reports `unmatched` with `part: null`.
+- **Viewer behaviour (Phase E):** the part tree shows a virtual part by the
+  row's `name` with its quantity and a small `BOM` badge, and offers no item
+  navigation for it (there is no detail page); right-click "Link to a part..."
+  still works and records a manual link. Local `Solid3D#...` leaves with no part
+  are collected under one collapsed `Local solids (n)` root; resolved component
+  groups sort above that bucket at every level, and the tree opens collapsed.
+  Picking/highlighting is unchanged: it addresses nodes by `nodeKey` from the
+  GLB `cascadiaNodeKey` extra, which a virtual part keeps.
 
 ### 8.2 Cross-domain Phase C tasks
 
@@ -341,6 +377,11 @@ item's latest BOM structure snapshot before the name matcher:
 | **C — snapshot + handle join + picking** | §8 contract + §8.1 cross-domain tasks | 10272 `/cad-nodes` 16/16 `resolution:"handle"`; 10271 34 matched + 13 unmatched; quantity/instance/unmatched/manual matrices; no migration |
 | **D — STL from DWG** | STL from native triangles converted back to CAD Z-up millimetres; API stops forcing glb-only for DWG | STL bbox mm == DWG bbox; triangle count matches GLB; request matrix; STEP unchanged |
 | **E — thumbnail + frame polish** | offscreen render (acadrust `wgpu` `render` feature feasibility) or documented null-thumbnail fallback; native-vs-OCCT revision overlay/frame checks | thumbnail non-null or fallback documented; revision compare aligned; multi-DWG frame sample |
+
+Workstream re-scoping (2026-12-08): phase **D** (STL) was dropped by the user,
+and the deployed phase **E** became row-derived virtual parts (8.1.1) plus the
+viewer/tree changes listed there, not the thumbnail/frame polish in the row
+above. The table itself is kept as the Phase A plan.
 
 ## 10. One-folder layout for the future split
 
