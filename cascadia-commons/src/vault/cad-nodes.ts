@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { z } from 'zod'
@@ -8,7 +8,7 @@ import { z } from 'zod'
  * database behind them.
  *
  * Split from `CadModelNodeService` so the viewer can import these types
- * without the service's `db` import following them into the client bundle —
+ * without the service's `db` import following them into the client bundle â€”
  * the failure mode CLAUDE.md records, where `postgres` ends up in a browser
  * build. It has a second payoff: the matching rules below are the part of
  * this feature most worth testing, and here they are testable as arithmetic
@@ -19,7 +19,7 @@ import { z } from 'zod'
  * A PLM part a model node could be bound to: anything in the assembly's BOM,
  * at any depth.
  *
- * The same set the matcher works from, which is deliberate — a person
+ * The same set the matcher works from, which is deliberate â€” a person
  * correcting a match should be choosing from what the assembly actually
  * contains, not from every part in the instance. At any depth because a
  * structured GLB flattens to leaf parts, which sit at the bottom of the BOM
@@ -37,7 +37,7 @@ export interface CadModelNodeCandidate {
 
 /** One selectable part of an assembly model, resolved as far as it can be. */
 export interface CadModelNode {
-  /** glTF node name — how the viewer addresses this part. */
+  /** glTF node name â€” how the viewer addresses this part. */
   nodeKey: string
   /** The part's name as its CAD authored it. */
   name: string
@@ -182,9 +182,12 @@ export function handleJoinRow(
   }
   return ambiguous ? null : best
 }
+
+/**
+ * Which node a write is about.
  *
- * In the body rather than the path, though `…/cad-nodes/:nodeKey` reads
- * better. A node key is an instance path — `TDJ-25/ARM-ASSY/BRACKET` — so as a
+ * In the body rather than the path, though `â€¦/cad-nodes/:nodeKey` reads
+ * better. A node key is an instance path â€” `TDJ-25/ARM-ASSY/BRACKET` â€” so as a
  * path segment it has to arrive percent-encoded, and `%2F` inside a segment is
  * exactly what a reverse proxy is liable to normalize back into a separator on
  * the way through. That failure is a 404 on some deployments and not others,
@@ -197,7 +200,7 @@ const nodeKeySchema = z.object({
 export const setNodeLinkSchema = nodeKeySchema.extend({
   /**
    * The part to bind the node to. `null` records "this is deliberately not a
-   * BOM part" — a fixture, a weld bead — which is a different statement from
+   * BOM part" â€” a fixture, a weld bead â€” which is a different statement from
    * clearing the link, and suppresses the automatic match.
    */
   partItemId: z.string().uuid().nullable(),
@@ -234,18 +237,18 @@ const CAD_NAME_SUFFIXES = [
  * hyphens.
  *
  * Slashes are in that list because a filename cannot hold one, so a CAD tool
- * substitutes: SolidWorks writes `HSHCS ASME B18.3 - 10-24 UNC x 1_2 …` for a
- * part the BOM calls `… x 1/2 …`, and the fraction in a fastener description
+ * substitutes: SolidWorks writes `HSHCS ASME B18.3 - 10-24 UNC x 1_2 â€¦` for a
+ * part the BOM calls `â€¦ x 1/2 â€¦`, and the fraction in a fastener description
  * is exactly where this bites. Measured on the robot arm's top-level model:
  * 40 of its 225 parts were unmatched on this alone, all of them hardware whose
  * item number carries a fraction. Folding both to the same token is safe in a
- * way a looser rule would not be — the substitution is forced, so a name
+ * way a looser rule would not be â€” the substitution is forced, so a name
  * derived from a filename never legitimately contains the character it
  * replaced.
  *
  * Otherwise deliberately not aggressive. Stripping a trailing `-1` would fold
  * occurrence suffixes together, which is tempting until you notice that
- * `TDJ-25-1042` ends in digits too — and in a PLM a confidently wrong link is
+ * `TDJ-25-1042` ends in digits too â€” and in a PLM a confidently wrong link is
  * worse than an absent one, because nothing about it looks wrong on the way to
  * the wrong part's detail page.
  */
@@ -297,7 +300,7 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * The BOM child a node name refers to, or null when nothing does — or when
+ * The BOM child a node name refers to, or null when nothing does â€” or when
  * more than one thing does.
  *
  * Tried in descending order of how much a match proves: an item number is a
@@ -342,14 +345,14 @@ export function matchNode(
  *
  * `matchNode` alone is enough only when the exporter names the leaf after the
  * part, which SolidWorks does and FreeCAD does not: FreeCAD names the *solid*,
- * so the same assembly arrives as `Tube`, `Plate`, `Gusset`, `Lid` — and the
+ * so the same assembly arrives as `Tube`, `Plate`, `Gusset`, `Lid` â€” and the
  * part number sits one level up, in `PUC-1411 Handle Loop, ...`. Measured on
  * the demo cart, matching the leaf alone resolved 0 of PUC-1400's 58 nodes
  * while every one of them had its number in the path.
  *
  * So: the leaf first, because it is the most specific thing on offer, then
  * outward through the enclosing segments. **Nearest first**, and stopping at
- * the first hit — an outer segment is an ancestor assembly, and matching one
+ * the first hit â€” an outer segment is an ancestor assembly, and matching one
  * of those would file the geometry under its container instead of itself,
  * which is a wrong answer rather than a missing one.
  */
