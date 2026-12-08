@@ -44,9 +44,10 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '@cascadia/api/db'
 import { takeFirst } from '@cascadia/api/db/take-first'
+import { items, itemRelationships } from '@cascadia/api/db/schema/items'
 import { vaultFiles } from '@cascadia/api/db/schema/vault'
 import { JobService } from '@cascadia/api/jobs/JobService'
 import { NonRetryableJobError } from '@cascadia/api/jobs/execution-errors'
@@ -519,11 +520,236 @@ async function assertMemoryAvailable(plan: ConversionPlan): Promise<void> {
   }
 }
 
+const DWG_XREF_DEPTH_ENV_VAR = 'CAD_DWG_XREF_DEPTH'
+
+function xrefDepthFromEnv(): number {
+  const raw = Number.parseInt(process.env[DWG_XREF_DEPTH_ENV_VAR] ?? '1', 10)
+  if (!Number.isFinite(raw)) return 1
+  return Math.min(4, Math.max(1, raw))
+}
+
+interface BomXrefRecord {
+  path?: string
+  blockName?: string
+  basename?: string
+  targetItemNumber?: string | null
+  sha256?: string | null
+}
+
+interface BomSnapshot {
+  xrefs?: Array<BomXrefRecord>
+  sourceFileSha256?: string
+}
+
+interface StagedXrefs {
+  mapPath: string | null
+  counters: Record<string, number>
+  warnings: Array<string>
+}
+
+function sha256Hex(data: Buffer): string {
+  return createHash('sha256').update(data).digest('hex').toUpperCase()
+}
+
+/** Mirror the drawing's expected relative layout under the temp xref stage. */
+function xrefLayoutPath(xrefPath: string, fallbackName: string): string {
+  const normalized = xrefPath.replace(/\\/g, '/')
+  if (/^[A-Za-z]:/.test(normalized) || normalized.startsWith('/')) {
+    return path.join('abs', path.basename(normalized) || fallbackName)
+  }
+  const stripped = normalized.replace(/^(\.\.\/)+/, '').replace(/^\.\//, '')
+  return stripped.length > 0 ? stripped : path.basename(fallbackName)
+}
+
+/**
+ * Stage every xref the PDM knows for this drawing and write a converter map.
+ *
+ * The requirement is that all xrefs come from the PDM: the BOM snapshot on the
+ * item names the targets, their item numbers and the expected DRAWING sha256;
+ * the current DWG of each target item is copied out of the vault into a temp
+ * root mirroring the drawing's relative layout. Nothing is written to the
+ * vault, and a target that cannot be resolved is simply left out of the map —
+ * the converter turns that into a placeholder node, so the job still completes.
+ */
+async function stageXrefs(options: {
+  itemId: string
+  temporaryDir: string
+  storage: { retrieve: (storagePath: string) => Promise<Buffer> }
+}): Promise<StagedXrefs> {
+  const { itemId, temporaryDir, storage } = options
+  const counters: Record<string, number> = {
+    xrefDepth: xrefDepthFromEnv(),
+    xrefRecords: 0,
+    xrefStaged: 0,
+    xrefUnresolved: 0,
+    xrefReadFailed: 0,
+    xrefShaMismatch: 0,
+    xrefStagedBytes: 0,
+  }
+  const warnings: Array<string> = []
+  const snapshotRow = takeFirst(
+    await db
+      .select()
+      .from(vaultFiles)
+      .where(
+        and(
+          eq(vaultFiles.itemId, itemId),
+          sql`${vaultFiles.fileName} ilike '%bom.json'`,
+          isNull(vaultFiles.deletedAt),
+        ),
+      )
+      .orderBy(desc(vaultFiles.uploadedAt))
+      .limit(1),
+  )
+
+  let records: Array<BomXrefRecord> = []
+  if (snapshotRow) {
+    const snapshotBytes = await storage.retrieve(snapshotRow.storagePath)
+    const snapshot = JSON.parse(snapshotBytes.toString('utf8')) as BomSnapshot
+    records = Array.isArray(snapshot.xrefs) ? snapshot.xrefs : []
+    if (snapshot.sourceFileSha256) {
+      // Informational only: the source file itself is verified elsewhere.
+      counters.xrefSnapshotSource = snapshot.sourceFileSha256.length
+    }
+  } else {
+    // Fallback without a snapshot: the item's own BOM children by item number,
+    // each mapped to its current DWG (basename = item number + .dwg).
+    const edges = await db
+      .select({ targetItemId: itemRelationships.targetItemId })
+      .from(itemRelationships)
+      .where(
+        and(
+          eq(itemRelationships.sourceItemId, itemId),
+          eq(itemRelationships.relationshipType, 'BOM'),
+        ),
+      )
+    const targetIds = edges
+      .map((edge) => edge.targetItemId)
+      .filter((id): id is string => typeof id === 'string')
+    if (targetIds.length > 0) {
+      const targetRows = await db
+        .select({ itemNumber: items.itemNumber })
+        .from(items)
+        .where(inArray(items.id, targetIds))
+      for (const row of targetRows) {
+        if (!row.itemNumber) continue
+        records.push({
+          blockName: row.itemNumber,
+          basename: `${row.itemNumber}.dwg`,
+          targetItemNumber: row.itemNumber,
+          path: `${row.itemNumber}.dwg`,
+          sha256: null,
+        })
+      }
+      counters.xrefFallbackBomChildren = records.length
+    }
+  }
+  counters.xrefRecords = records.length
+
+  const stageRoot = path.join(temporaryDir, 'xrefs')
+  const map: Record<string, string> = {}
+  const targetCache = new Map<string, string | null>()
+  const itemIdForNumber = async (number: string): Promise<string | null> => {
+    const key = number.trim().toLowerCase()
+    if (targetCache.has(key)) return targetCache.get(key) ?? null
+    const row = takeFirst(
+      await db
+        .select({ id: items.id })
+        .from(items)
+        .where(sql`lower(${items.itemNumber}) = ${key}`)
+        .limit(1),
+    )
+    const id = row?.id ?? null
+    targetCache.set(key, id)
+    return id
+  }
+
+  for (const record of records) {
+    const label = record.blockName ?? record.basename ?? record.path ?? 'xref'
+    let targetItemId: string | null = null
+    if (record.targetItemNumber) targetItemId = await itemIdForNumber(record.targetItemNumber)
+    if (!targetItemId && record.basename) {
+      targetItemId = await itemIdForNumber(record.basename.replace(/\.dwg$/i, ''))
+    }
+    if (!targetItemId) {
+      counters.xrefUnresolved++
+      warnings.push(
+        `xref ${label}: no PDM target item; the conversion will show a placeholder`,
+      )
+      continue
+    }
+    const dwgRow = takeFirst(
+      await db
+        .select()
+        .from(vaultFiles)
+        .where(
+          and(
+            eq(vaultFiles.itemId, targetItemId),
+            sql`${vaultFiles.originalFileName} ilike '%.dwg'`,
+            isNull(vaultFiles.deletedAt),
+          ),
+        )
+        .orderBy(desc(vaultFiles.uploadedAt))
+        .limit(1),
+    )
+    if (!dwgRow) {
+      counters.xrefUnresolved++
+      warnings.push(`xref ${label}: target item has no DWG; the conversion will show a placeholder`)
+      continue
+    }
+    let bytes: Buffer
+    try {
+      bytes = await storage.retrieve(dwgRow.storagePath)
+    } catch (error) {
+      counters.xrefReadFailed++
+      warnings.push(
+        `xref ${label}: vault read failed (${error instanceof Error ? error.message : String(error)}); placeholder`,
+      )
+      continue
+    }
+    if (record.sha256) {
+      const actual = sha256Hex(bytes)
+      if (actual !== record.sha256.toUpperCase()) {
+        counters.xrefShaMismatch++
+        warnings.push(
+          `xref ${label}: sha256 ${actual} differs from the snapshot ${record.sha256.toUpperCase()}; staging the current DWG anyway`,
+        )
+      }
+    }
+    const relative = xrefLayoutPath(
+      record.path ?? record.basename ?? `${targetItemId}.dwg`,
+      dwgRow.originalFileName ?? 'xref.dwg',
+    )
+    const staged = path.join(stageRoot, relative)
+    await fs.mkdir(path.dirname(staged), { recursive: true })
+    await fs.writeFile(staged, bytes)
+    counters.xrefStaged++
+    counters.xrefStagedBytes += bytes.length
+    for (const key of [
+      record.path,
+      record.basename,
+      record.blockName,
+      record.targetItemNumber,
+      path.basename(relative),
+    ]) {
+      if (key) map[key] = staged
+    }
+  }
+
+  if (Object.keys(map).length === 0) {
+    return { mapPath: null, counters, warnings }
+  }
+  const mapPath = path.join(temporaryDir, 'xref-map.json')
+  await fs.writeFile(mapPath, JSON.stringify(map))
+  return { mapPath, counters, warnings }
+}
+
 async function runDwgConverter(
   inputPath: string,
   outputDir: string,
   deflectionMm: number,
   timeoutMs: number,
+  xref: { mapPath: string | null; depth: number },
 ): Promise<{
   childPid: number | null
   peakRssBytes: number | null
@@ -531,6 +757,7 @@ async function runDwgConverter(
   stlBytes: number
   withThumbnail: boolean
   withStl: boolean
+  xref: Record<string, unknown> | null
   timings: {
     loadMs: number
     readMs: number
@@ -549,17 +776,48 @@ async function runDwgConverter(
     )
   }
   try {
-    await execFileAsync(
-      binary,
-      [inputPath, outputDir, '--tolerance', String(deflectionMm)],
-      { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 },
-    )
+    const args = [
+      inputPath,
+      outputDir,
+      '--tolerance',
+      String(deflectionMm),
+      '--xref-depth',
+      String(xref.depth),
+    ]
+    if (xref.mapPath) {
+      args.push('--xref-map', xref.mapPath)
+    }
+    await execFileAsync(binary, args, {
+      timeout: timeoutMs,
+      maxBuffer: 64 * 1024 * 1024,
+    })
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
     throw new Error(`acadrust conversion failed: ${text}`)
   }
   const glbPath = path.join(outputDir, 'input.glb')
   const glbBytes = (await fs.stat(glbPath)).size
+  // The converter's report carries the xref counters; the worker logs them and
+  // treats missing xrefs as warnings only (placeholders keep the job complete).
+  let xrefReport: Record<string, unknown> | null = null
+  try {
+    const report = JSON.parse(
+      await fs.readFile(path.join(outputDir, 'input.report.json'), 'utf8'),
+    ) as Record<string, unknown>
+    xrefReport = {
+      xrefDepth: report.xrefDepth,
+      xrefResolved: report.xrefResolved,
+      xrefMissing: report.xrefMissing,
+      xrefUnresolved: report.xrefUnresolved,
+      xrefPlaceholders: report.xrefPlaceholders,
+      xrefDepthTruncated: report.xrefDepthTruncated,
+      xrefDepthTruncatedInstances: report.xrefDepthTruncatedInstances,
+      xrefSkipped: report.xrefSkipped,
+      xrefDocuments: report.xrefDocuments,
+    }
+  } catch {
+    xrefReport = null
+  }
   const elapsedMs = Date.now() - startedAt
   return {
     childPid: null,
@@ -568,6 +826,7 @@ async function runDwgConverter(
     stlBytes: 0,
     withThumbnail: false,
     withStl: false,
+    xref: xrefReport,
     timings: {
       loadMs: 0,
       readMs: 0,
@@ -654,6 +913,18 @@ async function convertAndStore(
     const inputPath = path.join(temporaryDir, `input.${operation}`)
     await fs.writeFile(inputPath, await storage.retrieve(source.storagePath))
 
+    // All xrefs come from the PDM: stage the targets named by the item's BOM
+    // snapshot (or its BOM children) before the converter runs. Missing targets
+    // are warnings; the converter writes placeholder nodes for them.
+    let xrefStage: StagedXrefs | null = null
+    if (operation === 'dwg') {
+      xrefStage = await stageXrefs({ itemId: source.itemId, temporaryDir, storage })
+      await context.log.info('DWG xref staging', xrefStage.counters)
+      for (const warning of xrefStage.warnings) {
+        await context.log.warn(warning)
+      }
+    }
+
     const glbFileName = `${source.fileName}.glb`
     const stlFileName = `${source.fileName}.stl`
     // The native DWG converter writes its GLB beside the input it was given
@@ -691,6 +962,10 @@ async function convertAndStore(
             temporaryDir,
             deflectionMm,
             plan.deadlineMs,
+            {
+              mapPath: xrefStage?.mapPath ?? null,
+              depth: xrefStage?.counters.xrefDepth ?? xrefDepthFromEnv(),
+            },
           )
         }
         return runConverterInChild({
@@ -722,7 +997,17 @@ async function convertAndStore(
       stlBytes: run.stlBytes,
       withThumbnail: run.withThumbnail,
       timings: run.timings,
+      ...(run.xref ? { xref: run.xref } : {}),
     })
+    if (run.xref) {
+      const placeholders = Number(run.xref.xrefPlaceholders ?? 0)
+      if (placeholders > 0) {
+        await context.log.warn(
+          `DWG xref placeholders: ${placeholders} reference(s) had no staged target; ` +
+            'the conversion completed and those parts show as placeholders',
+        )
+      }
+    }
 
     if (!requestedFormats.has('glb') && !run.withStl) {
       // An STL-only request against a converter build with no STL export:

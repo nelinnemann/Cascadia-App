@@ -49,6 +49,23 @@ path; the old flat GLB's `extras.handle` debug text is not produced any more.
 A node joins a BOM row when the row's `AcDbFullSubentPath` handle chain equals
 `handles` (outside-in, exact array equality). Quantity N = N paths = N chains =
 N nodes. A node with no matching row is unmatched and renders without a part —
-never guessed. Xref resolution (Phase B2) writes placeholder nodes for
-references whose DWG is not available; those carry the xref insert handle as
-their chain and a warning is logged, and the conversion still completes.
+never guessed.
+
+## Xref entries (Phase B2)
+
+An xref that the worker could not stage (no PDM target, read failure, or the
+`--xref-depth` limit) still gets a manifest entry so the BOM row stays
+addressable:
+
+```jsonc
+{ "nodeKey": "10272/3454_overgang_Indløb_3", "path": ["10272", "…"],
+  "handles": ["2DDB3"], "polygonCount": 0,
+  "partName": "3454_overgang_Indløb_3", "xrefMissing": true,
+  "xrefDepthTruncated": false }
+```
+
+The corresponding GLB node is a grouping node (no mesh) with
+`extras.xrefMissing` / `extras.xrefDepthTruncated`. Resolved xref leaves carry
+chains starting at the xref insert handle, e.g. `["499", "<child>"]`; with
+`--xref-missing skip` the placeholder is omitted instead and counted
+(`xrefSkipped`).

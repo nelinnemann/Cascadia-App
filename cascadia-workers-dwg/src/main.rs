@@ -22,8 +22,9 @@ use acadrust::{CadDocument, DwgReader, DxfReader, EntityType, Handle};
 use serde_json::{json, Value};
 
 mod structure;
+mod xref;
 
-const USAGE: &str = "usage: cascadia-dwg-converter <input .dwg/.dxf or folder> <output folder> [--recursive] [--flat] [--tolerance <drawing units>] [--unit <INSUNITS>]";
+const USAGE: &str = "usage: cascadia-dwg-converter <input .dwg/.dxf or folder> <output folder> [--recursive] [--flat] [--tolerance <drawing units>] [--unit <INSUNITS>] [--xref-map <json>] [--xref-root <dir>] [--xref-depth <1-4>] [--xref-missing placeholder|skip]";
 
 struct Args {
     input: PathBuf,
@@ -31,6 +32,7 @@ struct Args {
     recursive: bool,
     flat: bool,
     options: GlbOptions,
+    xref: xref::XrefPlan,
 }
 
 /// The output of one conversion, independent of which export route wrote it.
@@ -110,7 +112,7 @@ fn main() {
     for (index, input) in inputs.iter().enumerate() {
         let output = output_path(&args.input, &args.output, input);
         let started = Instant::now();
-        let result = convert(input, &args.options, args.flat);
+        let result = convert(input, &args.options, args.flat, &args.xref);
         let milliseconds = started.elapsed().as_millis() as u64;
         let name = input
             .file_name()
@@ -167,6 +169,7 @@ fn parse_args() -> Result<Args, String> {
     let mut recursive = false;
     let mut flat = false;
     let mut options = GlbOptions::default();
+    let mut xref = xref::XrefPlan::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -189,6 +192,29 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|_| format!("--unit needs an INSUNITS code, got {value:?}"))?;
                 options.unit_override = Some(value);
             }
+            "--xref-map" => {
+                let value = args.next().ok_or("--xref-map needs a JSON file")?;
+                xref = xref::XrefPlan::load(Path::new(&value))?;
+            }
+            "--xref-root" => {
+                let value = args.next().ok_or("--xref-root needs a directory")?;
+                xref.root = Some(PathBuf::from(value));
+            }
+            "--xref-depth" => {
+                let value = args.next().ok_or("--xref-depth needs a number")?;
+                let value: usize = value
+                    .parse()
+                    .map_err(|_| format!("--xref-depth needs a number, got {value:?}"))?;
+                xref.depth = value.clamp(1, 4);
+            }
+            "--xref-missing" => {
+                let value = args.next().ok_or("--xref-missing needs placeholder|skip")?;
+                xref.missing = match value.as_str() {
+                    "placeholder" => xref::MissingMode::Placeholder,
+                    "skip" => xref::MissingMode::Skip,
+                    other => return Err(format!("--xref-missing needs placeholder|skip, got {other:?}")),
+                };
+            }
             other if other.starts_with("--") => {
                 return Err(format!("unknown option {other:?}"));
             }
@@ -204,6 +230,7 @@ fn parse_args() -> Result<Args, String> {
         recursive,
         flat,
         options,
+        xref,
     })
 }
 
@@ -282,7 +309,12 @@ fn read_caught(path: &Path) -> Result<CadDocument, String> {
     }
 }
 
-fn convert(path: &Path, options: &GlbOptions, flat: bool) -> Result<Converted, String> {
+fn convert(
+    path: &Path,
+    options: &GlbOptions,
+    flat: bool,
+    plan: &xref::XrefPlan,
+) -> Result<Converted, String> {
     let doc = read_caught(path)?;
     if flat {
         let export = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -294,15 +326,15 @@ fn convert(path: &Path, options: &GlbOptions, flat: bool) -> Result<Converted, S
         return Ok(flat_converted(&doc, export));
     }
 
-    // Phase B1: recursive node tree + handles manifest. The recursive walk
-    // exports each geometry entity from a scratch document so a leaf can be
-    // named by its instance path and carry its DWG handle chain.
+    // Phase B1/B2: recursive node tree + handles manifest, xref targets staged
+    // by the worker and resolved through the map (all xrefs come from the PDM).
     let name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
         .unwrap_or_else(|| "drawing".to_string());
+    let resolver = xref::XrefResolver::new(doc, plan);
     let built = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        structure::build(&doc, options, &name)
+        structure::build(&resolver, options, &name, plan.depth, plan.missing)
     })) {
         Ok(Ok(built)) => built,
         Ok(Err(message)) => return Err(message),
@@ -357,7 +389,7 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "unknown panic".to_string())
 }
 
-// ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ Phase A feasibility probe: DWG block/insert/attribute/XDATA structure ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬
+// ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Phase A feasibility probe: DWG block/insert/attribute/XDATA structure ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
 
 struct BlockIdentity {
     count: u32,

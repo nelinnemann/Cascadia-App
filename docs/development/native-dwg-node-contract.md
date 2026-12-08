@@ -233,6 +233,32 @@ records, not file_dependencies**.
 | depth 1, xrefs resolved | 16/16 paths (8 BOM rows incl. 10290 local, 3 extra xref rows) | 10272 local solids + 15 resolved child drawings as instance nodes (child model-space geometry) |
 | depth 2 | + 10292/10293 internal xref levels | full render for this tree |
 
+### 7.1 Implemented map/depth/missing semantics (Phase B2)
+
+- Worker (`conversion.ts`): for `operation === 'dwg'` it reads the item's latest `*bom.json` vault
+  file (10272: `c0d44d52…`, 8 rows / 16 paths / 14 xref records), stages each `xrefs[]` record whose
+  `targetItemNumber` resolves to an item with a current DWG into `<temp>/xrefs/` mirrored by the
+  drawing's relative path (`COMMON-PARTS/...`, `abs/<basename>` for absolute paths never recreated),
+  verifies the snapshot `sha256` (mismatch = warning, current DWG staged), and writes
+  `<temp>/xref-map.json`. Without a snapshot it falls back to the item's BOM children
+  (`item_relationships`, type `BOM`) by item number. Nothing is written to the vault; the temp dir is
+  removed by the existing janitor. Depth comes from `CAD_DWG_XREF_DEPTH` (default 1, cap 4).
+- Converter (`src/xref.rs`): `--xref-map <json>` (keys: raw path, normalized path, basename, block
+  name, item number, all case-insensitive), `--xref-root <dir>` fallback for relative paths,
+  `--xref-depth 1..4`, `--xref-missing placeholder|skip`. Breadth-first loading up to depth, one
+  `CadDocument` per canonical path (shared targets reused), max 64 documents.
+- Expansion: for an xref INSERT with a target, the staged drawing's model space is walked with the
+  composed insert transform; leaves get chains `[xrefInsertHandle, targetEntityHandle, …leaf]`. For
+  an xref with no target: a **placeholder grouping node** (`extras.xrefMissing=true`) with a manifest
+  entry `{handles:[insertHandle], polygonCount:0, xrefMissing:true}` — the conversion still completes;
+  `--xref-missing skip` omits it instead. At the depth limit: `xrefDepthTruncated=true` on the
+  placeholder/manifest entry.
+- Counters in the converter report and worker log: `xrefDepth`, `xrefDocuments`, `xrefResolved`,
+  `xrefMissing`, `xrefUnresolved`, `xrefPlaceholders`, `xrefDepthTruncated`,
+  `xrefDepthTruncatedInstances`, `xrefSkipped`; worker staging counters: `xrefRecords`, `xrefStaged`,
+  `xrefUnresolved`, `xrefReadFailed`, `xrefShaMismatch`, `xrefStagedBytes`. Missing xrefs are
+  warnings, never job failures.
+
 ## 8. Snapshot payload and PDM-side contract (no schema migration)
 
 Payload `bom-structure.json` (schemaVersion 1), produced by the connector at check-in, uploaded as a

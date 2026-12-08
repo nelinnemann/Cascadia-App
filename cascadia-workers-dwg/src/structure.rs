@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
-//! Native DWG node tree (Phase B1).
+//! Native DWG node tree (Phase B1/B2).
 //!
 //! Walks the drawing's model space: every INSERT becomes a grouping node, its
 //! block content is expanded recursively (scratch-document export per geometry
 //! entity, transform composed down the insert chain) and every mesh-bearing
-//! entity becomes a leaf node carrying its DWG handle chain. The GLB and the
-//! node manifest written here are consumed by the jobs worker, which stores the
-//! manifest as `cad_metadata.nodes` for the BOM handle join.
+//! entity becomes a leaf node carrying its DWG handle chain.
 //!
-//! Xref *resolution* (loading the referenced DWGs from the PDM) is Phase B2 and
-//! lives in `xref.rs`; this module only walks definitions that are present in
-//! the drawing (xref inserts have no entities and are skipped here).
+//! Phase B2: INSERTs of xref block records expand the *staged* target drawing
+//! resolved by `xref.rs` (all xrefs come from the PDM, never from the drawing's
+//! own drive paths). A target that could not be staged becomes a placeholder
+//! node with `xrefMissing` (or `xrefDepthTruncated` at the depth limit) and the
+//! conversion still completes. Xref leaf chains are prefixed by the xref
+//! insert's own handle.
 
 use std::collections::HashMap;
 
@@ -24,8 +25,10 @@ use acadrust::types::Transform;
 use acadrust::{CadDocument, EntityType, Handle};
 use serde_json::{json, Value};
 
-/// Source unit reported by the native exporter: vertices are already glTF Y-up
-/// metres, so the canonical frame needs only the x1000 root scale (no rotation).
+use crate::xref::{is_xref_block, MissingMode, MissingReason, XrefResolver};
+
+/// Vertices are written as glTF Y-up metres; the canonical frame is millimetres,
+/// so the scene root gets this uniform scale and no rotation.
 const ROOT_SCALE: f64 = 1000.0;
 const MAX_DEPTH: usize = 32;
 
@@ -49,6 +52,14 @@ struct LeafRaw {
     glb: Vec<u8>,
 }
 
+struct Placeholder {
+    label: String,
+    path: Vec<String>,
+    handles: Vec<String>,
+    missing: bool,
+    depth_truncated: bool,
+}
+
 enum Tree {
     Group {
         label: String,
@@ -57,32 +68,45 @@ enum Tree {
         children: Vec<Tree>,
     },
     Leaf(LeafRaw),
+    Placeholder(Placeholder),
 }
 
 struct Builder<'a> {
-    doc: &'a CadDocument,
+    resolver: &'a XrefResolver,
     options: &'a GlbOptions,
-    stack: Vec<String>,
+    stack: Vec<(usize, String)>,
     triangles: usize,
     materials: usize,
     skipped: usize,
     fallbacks: usize,
+    xref_placeholders: usize,
+    xref_skipped: usize,
+    xref_truncated: usize,
 }
 
-pub fn build(doc: &CadDocument, options: &GlbOptions, name: &str) -> Result<Structure, String> {
+pub fn build(
+    resolver: &XrefResolver,
+    options: &GlbOptions,
+    name: &str,
+    xref_depth: usize,
+    missing_mode: MissingMode,
+) -> Result<Structure, String> {
     let mut builder = Builder {
-        doc,
+        resolver,
         options,
         stack: Vec::new(),
         triangles: 0,
         materials: 0,
         skipped: 0,
         fallbacks: 0,
+        xref_placeholders: 0,
+        xref_skipped: 0,
+        xref_truncated: 0,
     };
     let identity = Transform::identity();
     let mut roots = Vec::new();
-    for entity in doc.model_space_entities() {
-        if let Some(tree) = builder.expand(entity, &identity, &[], &[], 0) {
+    for entity in resolver.docs[0].doc.model_space_entities() {
+        if let Some(tree) = builder.expand(0, entity, &identity, &[], &[], 0, missing_mode) {
             roots.push(tree);
         }
     }
@@ -104,9 +128,9 @@ pub fn build(doc: &CadDocument, options: &GlbOptions, name: &str) -> Result<Stru
     let glb = assemble_glb(&root).map_err(|error| format!("cannot assemble {name}: {error}"))?;
     let glb = patch_root_scale(&glb, ROOT_SCALE);
 
-    let report = json!({
+    let mut report = json!({
         "mode": "tree",
-        "structure": "native-node-tree",
+        "structure": "native-node-tree+xref",
         "triangle_count": builder.triangles,
         "materials": builder.materials,
         "skipped": builder.skipped,
@@ -114,9 +138,23 @@ pub fn build(doc: &CadDocument, options: &GlbOptions, name: &str) -> Result<Stru
         "nodes": leaves + groups,
         "leaves": leaves,
         "groups": groups,
+        "xrefDepth": xref_depth,
+        "xrefPlaceholders": builder.xref_placeholders,
+        "xrefSkipped": builder.xref_skipped,
         "frame": { "scale": ROOT_SCALE, "rotation": Value::Null, "source": "acrust Y-up metres" },
         "manifest": "sidecar",
     });
+    if let Some(object) = report.as_object_mut() {
+        if let Value::Object(counters) = builder.resolver.counters() {
+            for (key, value) in counters {
+                object.insert(key, value);
+            }
+        }
+        object.insert(
+            "xrefDepthTruncatedInstances".to_string(),
+            json!(builder.xref_truncated),
+        );
+    }
     Ok(Structure {
         glb,
         manifest: Value::Array(manifest),
@@ -133,42 +171,94 @@ pub fn build(doc: &CadDocument, options: &GlbOptions, name: &str) -> Result<Stru
 impl<'a> Builder<'a> {
     fn expand(
         &mut self,
+        owner: usize,
         entity: &EntityType,
         transform: &Transform,
         names: &[String],
         handles: &[String],
         depth: usize,
+        missing_mode: MissingMode,
     ) -> Option<Tree> {
         if depth > MAX_DEPTH {
             return None;
         }
         if let EntityType::Insert(insert) = entity {
-            if self.stack.contains(&insert.block_name) {
-                return None;
+            let block = insert.block_name.clone();
+            // 1. A resolved xref target: walk the staged drawing's model space.
+            if let Some(target) = self.resolver.target(owner, &block) {
+                let world = transform.compose(&insert.get_transform());
+                let mut path = names.to_vec();
+                path.push(block.clone());
+                let mut chain = handles.to_vec();
+                chain.push(hex(insert.common.handle));
+                if self.stack.contains(&(owner, block.clone())) {
+                    return self.placeholder(
+                        &block,
+                        path,
+                        chain,
+                        MissingReason::Cycle,
+                        missing_mode,
+                    );
+                }
+                self.stack.push((owner, block.clone()));
+                let mut children = Vec::new();
+                for child in self.resolver.docs[target].doc.model_space_entities() {
+                    if let Some(tree) =
+                        self.expand(target, child, &world, &path, &chain, depth + 1, missing_mode)
+                    {
+                        children.push(tree);
+                    }
+                }
+                self.stack.pop();
+                if children.is_empty() {
+                    return None;
+                }
+                return Some(Tree::Group {
+                    label: block,
+                    path,
+                    handles: chain,
+                    children,
+                });
             }
-            let record = self.doc.block_records.get(&insert.block_name)?;
+
+            // 2. An xref block with no staged target: graceful placeholder/skip.
+            if is_xref_block(&self.resolver.docs[owner].doc, &block) {
+                let reason = self.resolver.reason(owner, &block);
+                let mut path = names.to_vec();
+                path.push(block.clone());
+                let mut chain = handles.to_vec();
+                chain.push(hex(insert.common.handle));
+                return self.placeholder(&block, path, chain, reason, missing_mode);
+            }
+
+            // 3. A local block definition: expand its entities.
+            let document = &self.resolver.docs[owner].doc;
+            let record = document.block_records.get(&block)?;
             if record.entity_handles.is_empty() {
-                // An xref insert (or an empty definition): no geometry in this
-                // drawing. B2 resolves these from the PDM and writes placeholders.
                 return None;
             }
             let block_entities: Vec<EntityType> = record
                 .entity_handles
                 .iter()
-                .filter_map(|handle| self.doc.get_entity(*handle).cloned())
+                .filter_map(|handle| document.get_entity(*handle).cloned())
                 .collect();
             if block_entities.is_empty() {
                 return None;
             }
             let world = transform.compose(&insert.get_transform());
             let mut path = names.to_vec();
-            path.push(insert.block_name.clone());
+            path.push(block.clone());
             let mut chain = handles.to_vec();
             chain.push(hex(insert.common.handle));
-            self.stack.push(insert.block_name.clone());
+            if self.stack.contains(&(owner, block.clone())) {
+                return None;
+            }
+            self.stack.push((owner, block.clone()));
             let mut children = Vec::new();
             for child in &block_entities {
-                if let Some(tree) = self.expand(child, &world, &path, &chain, depth + 1) {
+                if let Some(tree) =
+                    self.expand(owner, child, &world, &path, &chain, depth + 1, missing_mode)
+                {
                     children.push(tree);
                 }
             }
@@ -177,7 +267,7 @@ impl<'a> Builder<'a> {
                 return None;
             }
             return Some(Tree::Group {
-                label: insert.block_name.clone(),
+                label: block,
                 path,
                 handles: chain,
                 children,
@@ -186,8 +276,8 @@ impl<'a> Builder<'a> {
 
         // A geometry entity: export it alone from a scratch document with the
         // accumulated insert transform applied. The scratch document keeps the
-        // source header (INSUNITS/INSBASE) so the exporter's frame is unchanged.
-        let (glb, polygon_count) = self.export_leaf(entity, transform)?;
+        // owning drawing's header (INSUNITS/INSBASE).
+        let (glb, polygon_count) = self.export_leaf(owner, entity, transform)?;
         let mut chain = handles.to_vec();
         chain.push(hex(entity.common().handle));
         let mut path = names.to_vec();
@@ -201,13 +291,42 @@ impl<'a> Builder<'a> {
         }))
     }
 
+    fn placeholder(
+        &mut self,
+        block: &str,
+        path: Vec<String>,
+        handles: Vec<String>,
+        reason: MissingReason,
+        missing_mode: MissingMode,
+    ) -> Option<Tree> {
+        if missing_mode == MissingMode::Skip && reason == MissingReason::Missing {
+            self.xref_skipped += 1;
+            return None;
+        }
+        self.xref_placeholders += 1;
+        match reason {
+            MissingReason::Missing => {}
+            MissingReason::DepthTruncated => self.xref_truncated += 1,
+            MissingReason::Cycle => self.xref_skipped += 1,
+        }
+        Some(Tree::Placeholder(Placeholder {
+            label: block.to_string(),
+            path,
+            handles,
+            missing: reason == MissingReason::Missing,
+            depth_truncated: reason == MissingReason::DepthTruncated,
+        }))
+    }
+
     fn export_leaf(
         &mut self,
+        owner: usize,
         entity: &EntityType,
         transform: &Transform,
     ) -> Option<(Vec<u8>, usize)> {
-        let mut scratch = CadDocument::with_version(self.doc.version);
-        scratch.header = self.doc.header.clone();
+        let document = &self.resolver.docs[owner].doc;
+        let mut scratch = CadDocument::with_version(document.version);
+        scratch.header = document.header.clone();
         let mut clone = entity.clone();
         clone.common_mut().handle = Handle::NULL;
         if !is_identity(transform) {
@@ -305,6 +424,33 @@ fn convert(
                 ..AssemblyNode::default()
             })
         }
+        Tree::Placeholder(placeholder) => {
+            *groups += 1;
+            let key = dedupe(&placeholder.path.join("/"), keys);
+            manifest.push(json!({
+                "nodeKey": key,
+                "name": key,
+                "path": placeholder.path,
+                "handles": placeholder.handles,
+                "polygonCount": 0,
+                "partName": placeholder.label,
+                "xrefMissing": placeholder.missing,
+                "xrefDepthTruncated": placeholder.depth_truncated,
+            }));
+            Some(AssemblyNode {
+                name: key.clone(),
+                extras: Some(json!({
+                    "handle": placeholder.handles.last(),
+                    "cascadiaHandles": placeholder.handles,
+                    "cascadiaNodeKey": key,
+                    "cascadiaPartName": placeholder.label,
+                    "cascadiaPath": placeholder.path,
+                    "xrefMissing": placeholder.missing,
+                    "xrefDepthTruncated": placeholder.depth_truncated,
+                })),
+                ..AssemblyNode::default()
+            })
+        }
     }
 }
 
@@ -357,9 +503,15 @@ fn patch_root_scale(glb: &[u8], scale: f64) -> Vec<u8> {
         .and_then(|scenes| scenes.get(scene_index))
         .and_then(|scene| scene.get("nodes"))
         .and_then(Value::as_array)
-        .map(|nodes| nodes.iter().filter_map(Value::as_u64).map(|i| i as usize).collect())
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(Value::as_u64)
+                .map(|index| index as usize)
+                .collect()
+        })
         .unwrap_or_default();
-    if let Some(nodes) = document.get_mut("nodes").and_then(Value::as_array_mut) {
+    if let Some(nodes) = document.get_mut("nodes").and_then(|nodes| nodes.as_array_mut()) {
         for root in roots {
             if let Some(node) = nodes.get_mut(root) {
                 node["scale"] = json!([scale, scale, scale]);
