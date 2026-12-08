@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react'
 import { Ban, RotateCcw, Search } from 'lucide-react'
 import type { CADSelectionState } from './useCADSelectionState'
+import { isPlmPart } from './cad-node-part'
 import {
   Badge,
   Button,
@@ -52,6 +53,10 @@ export function CADNodeLinkDialog({
 
   if (!node) return null
 
+  // A virtual part (a row of the drawing's own BOM) is not a PLM item, so it
+  // marks no candidate as current; linking one is what makes it an item.
+  const currentMasterId = isPlmPart(node.part) ? node.part.masterId : null
+
   const close = () => {
     setSearch('')
     onOpenChange(false)
@@ -89,7 +94,7 @@ export function CADNodeLinkDialog({
           ) : (
             <ul className="space-y-1">
               {matches.map((candidate) => {
-                const isCurrent = node.part?.masterId === candidate.masterId
+                const isCurrent = currentMasterId === candidate.masterId
                 return (
                   <li key={candidate.masterId}>
                     <button
@@ -145,7 +150,11 @@ export function CADNodeLinkDialog({
               <Ban className="h-4 w-4 mr-2" />
               Not a BOM part
             </Button>
-            {node.resolution !== 'auto' && node.resolution !== 'unmatched' && (
+            {node.resolution !== 'auto' &&
+              node.resolution !== 'unmatched' &&
+              // Nothing was recorded for a row-derived part, so there is
+              // nothing to reset; a link made from it reads as 'manual'.
+              node.resolution !== 'bom' && (
               <Button
                 variant="ghost"
                 size="sm"

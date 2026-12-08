@@ -15,6 +15,9 @@ import {
 } from 'lucide-react'
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
 import type { CADSelectionState } from './useCADSelectionState'
+import { isBomRowPart } from './cad-node-part'
+import { buildPartTree } from './part-tree-order'
+import type { PartTreeItem } from './part-tree-order'
 import { Button } from '@/components/ui'
 
 /**
@@ -30,6 +33,10 @@ import { Button } from '@/components/ui'
  * Rows above the leaves are assemblies: they expand/collapse and are not
  * selectable. Selection can arrive from the canvas too, so the panel expands
  * the selected leaf's ancestors and scrolls it into view.
+ *
+ * The tree starts fully collapsed: a native DWG's structure runs to hundreds of
+ * rows, and the ranked first level (the resolved component groups, then the
+ * "Local solids" bucket) is the overview worth opening on.
  */
 /** What the tree can do to the model's per-part visibility. */
 export interface CADPartTreeVisibility {
@@ -50,7 +57,11 @@ export function CADPartTree({
   onClose: () => void
 }) {
   const nodes = selection.nodes
-  const tree = useMemo(() => buildPartTree(nodes), [nodes])
+  const hasItemCandidates = selection.candidates.length > 0
+  const tree = useMemo(
+    () => buildPartTree(nodes, { hasItemCandidates }),
+    [nodes, hasItemCandidates],
+  )
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
@@ -61,16 +72,6 @@ export function CADPartTree({
   )
   const hasHiddenOrSolo =
     visibility.hiddenNodeKeys.length > 0 || visibility.soloNodeKey !== null
-
-  // Initial expansion: the root assemblies and their immediate children. The
-  // leaf parts of a converted assembly sit one level below that.
-  useEffect(() => {
-    const next = new Set<string>()
-    for (const [id, item] of tree.byId) {
-      if (item.depth <= 1) next.add(id)
-    }
-    setExpanded(next)
-  }, [tree])
 
   const normalizedQuery = query.trim().toLowerCase()
 
@@ -154,7 +155,8 @@ export function CADPartTree({
   }
 
   const collapseAll = (): void => {
-    setExpanded(new Set(tree.roots.map((root) => root.id)))
+    // Fully collapsed: the ranked first level of roots is the overview.
+    setExpanded(new Set())
   }
 
   const partCount = nodes.length
@@ -364,9 +366,11 @@ export function CADPartTree({
                           <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
                         )}
                         <span className="truncate">{item.label}</span>
-                        <span className="ml-auto shrink-0 text-[10px] font-normal text-slate-400 dark:text-slate-500">
-                          {item.partCount}
-                        </span>
+                        {!item.synthetic && (
+                          <span className="ml-auto shrink-0 text-[10px] font-normal text-slate-400 dark:text-slate-500">
+                            {item.partCount}
+                          </span>
+                        )}
                       </button>
                     ) : (
                       <button
@@ -384,7 +388,20 @@ export function CADPartTree({
                         data-node-key={node.nodeKey}
                       >
                         <span className="w-3 shrink-0" />
-                        {node.part ? (
+                        {isBomRowPart(node.part) ? (
+                          <>
+                            <span className="truncate font-medium">
+                              {node.part.name}
+                            </span>
+                            {node.part.quantity !== undefined &&
+                              node.part.quantity !== '' && (
+                                <span className="shrink-0 text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                                  {'\u00D7'}
+                                  {node.part.quantity}
+                                </span>
+                              )}
+                          </>
+                        ) : node.part ? (
                           <>
                             <span className="shrink-0 font-medium">
                               {node.part.itemNumber}
@@ -454,6 +471,17 @@ export function CADPartTree({
 
 /** Small badge describing how a node's PLM part was resolved. */
 function ResolutionBadge({ node }: { node: CadModelNode }) {
+  if (node.resolution === 'bom') {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center rounded bg-cyan-500/15 px-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
+        title="Part from the drawing's BOM snapshot row; no PDM item"
+        data-testid="cad-part-tree-bom-row"
+      >
+        BOM
+      </span>
+    )
+  }
   if (node.resolution === 'manual') {
     return (
       <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
@@ -463,6 +491,11 @@ function ResolutionBadge({ node }: { node: CadModelNode }) {
     )
   }
   if (node.resolution === 'unmatched') {
+    // A native model's nodes carry handle chains: a solid the drawing's own
+    // BOM snapshot has no row for is local geometry, not a failed match, so it
+    // is listed without an amber flag. Name-matched (STEP/legacy) models keep
+    // the marker: there it is the only signal there is.
+    if (node.handles && node.handles.length > 0) return null
     return (
       <span
         className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
@@ -489,112 +522,4 @@ function ResolutionBadge({ node }: { node: CadModelNode }) {
 function formatPolygons(count: number): string {
   if (count >= 1000) return `${(count / 1000).toFixed(1)}k`
   return `${count}`
-}
-
-interface PartTreeItem {
-  /** Path-derived identity: strings joined by a separator no CAD name holds. */
-  id: string
-  depth: number
-  label: string
-  parentId: string | null
-  node: CadModelNode | null
-  children: Array<PartTreeItem>
-  /** Selectable leaves in this subtree. */
-  partCount: number
-  /** Lowercased text a search compares against. */
-  matchText: string
-}
-
-interface PartTree {
-  roots: Array<PartTreeItem>
-  byId: Map<string, PartTreeItem>
-  /** Selected-key → the leaf row it belongs to. */
-  byKey: Map<string, PartTreeItem>
-}
-
-const ID_SEPARATOR = '\u0001'
-/** Sets a leaf's id apart from an assembly row that happens to share its name. */
-const LEAF_SEPARATOR = '\u0002'
-
-/**
- * Build the nested tree from the nodes' instance paths.
- *
- * `CadModelNode.path` is the assembly-root → leaf chain, with the leaf name as
- * its last segment; older/partial data may omit the leaf, so it is appended
- * when absent. Ancestors are shared by path, which is what groups siblings
- * under one assembly row.
- *
- * A leaf is not shared by path. Every occurrence of a part has the same path
- * — four bolts under one bracket are four nodes with one path between them —
- * and what tells them apart is the node key (`…/BOLT`, `…/BOLT#2`). So a leaf
- * row is identified by its key, and each occurrence gets a row of its own.
- */
-function buildPartTree(nodes: Array<CadModelNode>): PartTree {
-  const roots: Array<PartTreeItem> = []
-  const byId = new Map<string, PartTreeItem>()
-  const byKey = new Map<string, PartTreeItem>()
-
-  const ensure = (segments: Array<string>): PartTreeItem => {
-    const id = segments.join(ID_SEPARATOR)
-    const existing = byId.get(id)
-    if (existing) return existing
-    const parent = segments.length > 1 ? ensure(segments.slice(0, -1)) : null
-    const item: PartTreeItem = {
-      id,
-      depth: segments.length - 1,
-      label: segments[segments.length - 1] ?? '',
-      parentId: parent?.id ?? null,
-      node: null,
-      children: [],
-      partCount: 0,
-      matchText: '',
-    }
-    byId.set(id, item)
-    if (parent) parent.children.push(item)
-    else roots.push(item)
-    return item
-  }
-
-  for (const node of nodes) {
-    const leafName = node.name.length > 0 ? node.name : node.nodeKey
-    const path = node.path.slice()
-    const last = path[path.length - 1]
-    if (last === leafName || last === node.nodeKey) path.pop()
-    const parent = path.length > 0 ? ensure(path) : null
-    const leaf: PartTreeItem = {
-      id: `${parent?.id ?? ''}${LEAF_SEPARATOR}${node.nodeKey}`,
-      depth: path.length,
-      label: leafName,
-      parentId: parent?.id ?? null,
-      node,
-      children: [],
-      partCount: 0,
-      matchText: [
-        leafName,
-        node.nodeKey,
-        [...path, leafName].join(' '),
-        node.part?.itemNumber,
-        node.part?.name,
-      ]
-        .filter(
-          (text): text is string => typeof text === 'string' && text.length > 0,
-        )
-        .join(' ')
-        .toLowerCase(),
-    }
-    byId.set(leaf.id, leaf)
-    byKey.set(node.nodeKey, leaf)
-    if (parent) parent.children.push(leaf)
-    else roots.push(leaf)
-  }
-
-  const finalize = (item: PartTreeItem): number => {
-    let count = item.node !== null ? 1 : 0
-    for (const child of item.children) count += finalize(child)
-    item.partCount = count
-    return count
-  }
-  for (const root of roots) finalize(root)
-
-  return { roots, byId, byKey }
 }

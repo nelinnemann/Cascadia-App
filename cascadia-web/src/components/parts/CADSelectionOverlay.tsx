@@ -14,6 +14,7 @@ import {
 import type { CADPartTreeVisibility } from './CADPartTree'
 import type { CADSelectionState } from './useCADSelectionState'
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
+import { isBomRowPart, isPlmPart } from './cad-node-part'
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -57,7 +58,24 @@ export function CADSelectionCaption({
 
   return (
     <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[min(32rem,calc(100%-2rem))] bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm px-3 py-2 rounded-lg shadow-lg">
-      {node.part ? (
+      {isBomRowPart(node.part) ? (
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+            {node.part.name}
+          </span>
+          {node.part.quantity !== undefined && node.part.quantity !== '' && (
+            <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+              x{node.part.quantity}
+            </span>
+          )}
+          <span
+            className="inline-flex shrink-0 items-center rounded bg-cyan-500/15 px-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
+            title={`Drawing BOM row ${node.part.number} — no PDM item`}
+          >
+            BOM
+          </span>
+        </div>
+      ) : node.part ? (
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold text-slate-900 dark:text-white shrink-0">
             {node.part.itemNumber}
@@ -121,14 +139,18 @@ export function CADSelectionMenu({
     )
   }
 
-  const route = node.part
-    ? getItemDetailPath(node.part.itemType, node.part.itemId)
+  // Only a real PLM item has a detail page. A virtual part (a row of the
+  // drawing's own BOM) has geometry and a name, and no page to open.
+  const plmPart = isPlmPart(node.part) ? node.part : null
+  const bomRow = isBomRowPart(node.part) ? node.part : null
+  const route = plmPart
+    ? getItemDetailPath(plmPart.itemType, plmPart.itemId)
     : null
 
   return (
     <ContextMenuContent className="max-w-xs">
       <ContextMenuLabel className="truncate">
-        {node.part?.itemNumber ?? node.name}
+        {plmPart ? plmPart.itemNumber : bomRow ? bomRow.name : node.name}
       </ContextMenuLabel>
       <ContextMenuSeparator />
 
@@ -152,20 +174,22 @@ export function CADSelectionMenu({
       ) : (
         <ContextMenuItem disabled>
           <HelpCircle className="mr-1.5 h-3.5 w-3.5" />
-          {node.resolution === 'excluded'
-            ? 'Marked as not a BOM part'
-            : 'No matching part in this BOM'}
+          {bomRow
+            ? 'BOM row from the drawing - no PDM item'
+            : node.resolution === 'excluded'
+              ? 'Marked as not a BOM part'
+              : 'No matching part in this BOM'}
         </ContextMenuItem>
       )}
 
       <ContextMenuSeparator />
       <ContextMenuItem onClick={onRelink}>
         <Link2 className="mr-1.5 h-3.5 w-3.5" />
-        {node.part ? 'Link to a different part…' : 'Link to a part…'}
+        {plmPart ? 'Link to a different part...' : 'Link to a part...'}
       </ContextMenuItem>
       <ContextMenuItem onClick={() => void copyLabel(node)}>
         <Copy className="mr-1.5 h-3.5 w-3.5" />
-        Copy {node.part ? 'part number' : 'CAD name'}
+        Copy {plmPart ? 'part number' : bomRow ? 'BOM row' : 'CAD name'}
       </ContextMenuItem>
       {visibility && (
         <>
@@ -202,8 +226,9 @@ export function CADSelectionMenu({
 }
 
 /**
- * Put the part's identity on the clipboard — its number where it has one, the
- * CAD's own name where it does not, which is the string someone chasing an
+ * Put the part's identity on the clipboard — its item number where it is a PLM
+ * item, the drawing's BOM row number where it is a virtual part, and the CAD's
+ * own name where it resolved to neither, which is the string someone chasing an
  * unmatched node actually needs to search for.
  *
  * Failure is swallowed: `writeText` rejects on a page without clipboard
@@ -211,8 +236,15 @@ export function CADSelectionMenu({
  * that quietly does nothing.
  */
 async function copyLabel(node: CadModelNode): Promise<void> {
+  const plmPart = isPlmPart(node.part) ? node.part : null
+  const bomRow = isBomRowPart(node.part) ? node.part : null
+  const text = plmPart
+    ? plmPart.itemNumber
+    : bomRow
+      ? bomRow.number || bomRow.name
+      : node.name
   try {
-    await navigator.clipboard.writeText(node.part?.itemNumber ?? node.name)
+    await navigator.clipboard.writeText(text)
   } catch {
     // No clipboard access — nothing useful to say about it here.
   }
