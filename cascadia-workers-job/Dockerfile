@@ -1,4 +1,4 @@
-# Cascadia Jobs Server
+﻿# Cascadia Jobs Server
 # Background job processing workers
 
 # =============================================================================
@@ -63,7 +63,7 @@ RUN npm run build
 # Stage 4: Runtime dependencies
 # =============================================================================
 # Split out of the production stage below so it can be built, and therefore
-# smoke-tested, without the builder stage — the same seam, for the same reason,
+# smoke-tested, without the builder stage â€” the same seam, for the same reason,
 # as cascadia-app/Dockerfile. The first `COPY --from=builder` begins the
 # production stage.
 FROM docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS runtime-deps
@@ -80,17 +80,17 @@ RUN apk add --no-cache \
     # For PDF operations
     ghostscript
 
-# The same manifest list the deps stage installed from — see stage 1. This
+# The same manifest list the deps stage installed from â€” see stage 1. This
 # install differs only in its flags, never in what it is told the workspaces
 # are.
 COPY --from=manifests /manifests/ ./
 
-# Production deps only, lifecycle scripts off — the same policy as
+# Production deps only, lifecycle scripts off â€” the same policy as
 # cascadia-app/Dockerfile. Nothing in the runtime tree needs a postinstall:
 # @node-rs/argon2 is the only native runtime dependency and ships napi
 # prebuilds, and `postgres` is pure JS. A dependency that does need one
 # (sharp, say) fails at *runtime* with a missing-binary error, not at build
-# time — if that happens, drop --ignore-scripts from both images, not one.
+# time â€” if that happens, drop --ignore-scripts from both images, not one.
 RUN npm ci --omit=dev --ignore-scripts && \
     npm cache clean --force
 
@@ -108,6 +108,7 @@ RUN apk add --no-cache musl-dev && \
 WORKDIR /src
 COPY cascadia-workers-dwg/Cargo.toml cascadia-workers-dwg/Cargo.lock ./
 COPY cascadia-workers-dwg/src ./src
+COPY cascadia-workers-dwg/vendor ./vendor
 RUN cargo build --release --locked --target x86_64-unknown-linux-musl
 
 # =============================================================================
@@ -127,7 +128,7 @@ RUN cargo build --release --locked --target x86_64-unknown-linux-musl
 # image. The download is cached on the pin file alone, so an application
 # change does not fetch it again. And it builds by itself, in seconds, which
 # is how CI's Docker Build Smoke job proves on every run that the pinned URLs
-# and digests still resolve — without building the application.
+# and digests still resolve â€” without building the application.
 FROM docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS occt-assets
 
 WORKDIR /occt-assets

@@ -1,4 +1,4 @@
-# Third-party notices — native DWG converter
+﻿# Third-party notices â€” native DWG converter
 
 This package is part of Cascadia PLM. Cascadia's own code here is licensed
 **AGPL-3.0-or-later** (SPDX headers in every source file; full text in [`LICENSE`](LICENSE)).
@@ -12,10 +12,10 @@ The built image carries this file and the licence texts below at
 
 | crate        | pinned version                                                                                                             | licence           | upstream                                |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------- |
-| `acadrust`   | `0.6.9` (exact `=0.6.9` in `Cargo.toml`; lock checksum `a0dcab7f550953dff02252a0b941a47918142097d50071311135253f0c5fd84f`) | MPL-2.0           | <https://github.com/hakanaktt/acadrust> |
+| `acadrust`   | `0.6.9` (exact `=0.6.9`; **vendored patched copy** in `vendor/acadrust/` — upstream crate SHA-256 `A0DCAB7F…5FD84F`, one-file patch `EF0975D4…EEF5`) | MPL-2.0 | <https://github.com/hakanaktt/acadrust> |
 | `serde_json` | `1.0.157` (lock checksum `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc`)                               | MIT OR Apache-2.0 | <https://crates.io/crates/serde_json>   |
 
-### acadrust 0.6.9 — Mozilla Public License 2.0
+### acadrust 0.6.9 â€” Mozilla Public License 2.0
 
 The DWG/DXF reader and the ACIS/ASM tessellator used for the GLB export come from
 `acadrust` 0.6.9. It is used **unmodified** as a Cargo dependency; the corresponding
@@ -32,7 +32,7 @@ source is the published crate release
 - MPL-2.0 is a file-level copyleft licence and is compatible with distributing this
   package under AGPL-3.0-or-later. acadrust's own files stay under MPL-2.0.
 
-### serde_json 1.0.157 — MIT OR Apache-2.0
+### serde_json 1.0.157 â€” MIT OR Apache-2.0
 
 Used for the report and `<stem>.nodes.json` sidecar serialisation. The standard
 crate licence files apply (MIT and Apache-2.0; copyright the serde developers).

@@ -156,3 +156,11 @@ image is verified; keep it until one release cycle has passed.
 - [ ] generated transitive licence inventory committed/attached
 - [ ] monorepo consumer switched to the published binary; source-build stage removed
 - [ ] monorepo pointer stub removed; deployment record updated with the new image digest
+
+## Vendored dependency
+
+acadrust 0.6.9 is vendored under endor/acadrust/ (MPL-2.0, upstream LICENSE/NOTICE kept)
+and patched in src/render/tess.rs; either copy endor/ into the split repository or
+replace it with a fork/published crate at 0.1.1+. Cargo.toml's [patch.crates-io] and the
+Dockerfiles' COPY vendor lines are the only integration points.
+

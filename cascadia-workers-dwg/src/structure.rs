@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+﻿// SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
 //! Native DWG node tree (Phase B1/B2).
@@ -327,6 +327,10 @@ impl<'a> Builder<'a> {
         let document = &self.resolver.docs[owner].doc;
         let mut scratch = CadDocument::with_version(document.version);
         scratch.header = document.header.clone();
+        // The scratch document is a fresh one: it needs the layer table too,
+        // or resolve_style cannot find a ByLayer entity's layer and falls back
+        // to white (the flat path exports the real document and was correct).
+        scratch.layers = document.layers.clone();
         let mut clone = entity.clone();
         clone.common_mut().handle = Handle::NULL;
         if !is_identity(transform) {

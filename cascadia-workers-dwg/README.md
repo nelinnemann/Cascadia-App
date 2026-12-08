@@ -280,3 +280,16 @@ published image as described in [`docs/consumer-integration.md`](docs/consumer-i
 - [`docs/consumer-integration.md`](docs/consumer-integration.md) — how Cascadia-App consumes the
   binary today and after the split.
 - [`docs/SPLIT.md`](docs/SPLIT.md) — repository split steps.
+
+## Vendored acadrust and regression checks
+
+The converter pins acadrust 0.6.9 through a **vendored patched copy** (endor/acadrust/,
+[patch.crates-io] in Cargo.toml). The patch is one file, src/render/tess.rs, and fixes the
+tessellation of trimmed periodic cone bands (a butt-weld tee's run faces) — see
+endor/acadrust/PATCHES.md. Version 0.1.1 also copies the DWG layer table into the
+per-leaf scratch document, restoring ByLayer colours in the structure path.
+
+scripts/check-regressions.sh asserts the tee triangle count and the layer-colour
+materials; fixtures are passed in via TEE_FIXTURE_DWG (and optional PARTS_DIR) and are
+not committed.
+
