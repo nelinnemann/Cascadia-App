@@ -68,3 +68,7 @@ counts, skipped entities and fallbacks. The companion benchmark compares:
 - BricsCAD DWG -> STEP + the existing OCCT WASM converter
 
 Measurements are kept outside the repository under `research/dwg-benchmark/`.
+
+## Next session
+
+Known gaps, integration notes and deployment steps: [docs/development/native-dwg-conversion.md](../docs/development/native-dwg-conversion.md).
