@@ -26,7 +26,8 @@ TEE=${TEE_FIXTURE_DWG:?set TEE_FIXTURE_DWG to the DN80x50 tee DWG}
 OUT=${REGRESSION_OUT:-"$(mktemp -d)"}
 mkdir -p "$OUT"
 
-PATCH_SHA_EXPECTED=EF0975D489751B4C8F7F0A39442CA975E78E62B1A60A5F4C1A8734349C11EEF5
+PATCH_SHA_EXPECTED=3CD8C3BDE40E3DFE9D8350A532397C5B98CFBD955B7B6488ED1A0B7D9FD859AC
+TORUS_PATCH_SHA_EXPECTED=BD47DE258399FA4BDCEB4B4372FB610437DBB3C5244D0355344267C53BC8D265
 UPSTREAM_SHA_EXPECTED=A0DCAB7F550953DFF02252A0B941A47918142097D50071311135253F0C5FD84F
 fail=0
 if [ "$(id -u)" = 0 ]; then DOCKER="docker"; else DOCKER="sudo docker"; fi
@@ -34,9 +35,17 @@ note() { printf '%s\n' "$*"; }
 check() { if [ "$1" = 0 ]; then note "PASS $2"; else note "FAIL $2"; fail=1; fi; }
 
 # ---- static checks: the vendored crate is the pinned crate + exactly one patch ----
-patch_sha=$(sha256sum "$PKG/vendor/acadrust-0.6.9-tee-fix.patch" | cut -d' ' -f1 | tr 'a-f' 'A-F')
-[ "$patch_sha" = "$PATCH_SHA_EXPECTED" ]; check $? "patch sha256 matches ($patch_sha)"
+# The vendored patch files are checked out with CRLF on Windows and stored as LF in git.
+# Hash the LF content so the check is identical in a worktree and in a git archive export.
+patch_sha=$(sed 's/\r$//' "$PKG/vendor/acadrust-0.6.9-tee-fix.patch" | sha256sum | cut -d' ' -f1 | tr 'a-f' 'A-F')
+[ "$patch_sha" = "$PATCH_SHA_EXPECTED" ]; check $? "tee patch sha256 matches ($patch_sha)"
 grep -q 'facet_trimmed_cone_band' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor contains facet_trimmed_cone_band"
+torus_patch_sha=$(sed 's/\r$//' "$PKG/vendor/acadrust-0.6.9-torus-half-band.patch" | sha256sum | cut -d' ' -f1 | tr 'a-f' 'A-F')
+[ "$torus_patch_sha" = "$TORUS_PATCH_SHA_EXPECTED" ]; check $? "torus half-band patch sha256 matches ($torus_patch_sha)"
+grep -q 'let loop_sign' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has the torus loop-sign rule"
+grep -q 'half_turn' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has the half-turn rule"
+grep -q 'Trimmed torus half-band emitted on the mirrored half' "$PKG/vendor/acadrust/PATCHES.md"; check $? "PATCHES.md records the torus half-band fix"
+grep -q '^version = "0.1.2"' "$PKG/Cargo.toml"; check $? "converter version is 0.1.2"
 grep -q '^\[patch.crates-io\]' "$PKG/Cargo.toml"; check $? "Cargo.toml has [patch.crates-io]"
 grep -A2 'name = "acadrust"' "$PKG/Cargo.lock" | grep -q 'source ='; [ $? -ne 0 ]; check $? "Cargo.lock acadrust is a path dependency"
 grep -q 'scratch.layers = document.layers.clone();' "$PKG/src/structure.rs"; check $? "structure.rs copies the layer table"
