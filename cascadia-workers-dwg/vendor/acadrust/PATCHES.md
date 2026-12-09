@@ -47,11 +47,15 @@ asserts the tee triangle count and the layer-colour material values.
 
 * Upstream repository: <https://github.com/hakanaktt/acadrust>, default branch `main`,
   base commit `bced2a1a2a0ec0ca84bbf026a0a8f1cc295d08f9` (verified 2026-12-09).
-* The tee patch is upstream-ready: it applies cleanly to `bced2a1a` with `git apply -p1`,
-  is committed there as `a66087155c1eabfadfd987930000b1f37f18b6fb` on branch
-  `fix/trimmed-cone-third-loop`, and its `git format-patch` export is
-  `%TEMP%\CascadiaPdm\agents\acadrust-tess-1\upstream-proof\patches\0001-tee-third-loop.patch`.
-  Upstream issue draft: `...\upstream-proof\issues\tee-third-loop.md`.
+* The tee patch is upstream-ready as a **two-commit series** on branch
+  `fix/trimmed-cone-third-loop` (base `bced2a1a`):
+  `4bc4994` tests(render): cover a trimmed cone band with an end-to-end trim hole (red on base),
+  `5b7fa36` fix(render): tessellate trimmed cone bands with every boundary loop (green:
+  `cargo test --release --features export --lib trimmed_cone_band`; whole lib suite
+  2631 passed / 0 failed / 3 ignored). `git format-patch` exports:
+  `%TEMP%\CascadiaPdm\agents\acadrust-tess-1\upstream-proof\patches\0001-tests-*.patch` and
+  `0002-fix-*.patch`; both `git apply --check` clean on `bced2a1a`. Upstream issue draft:
+  `...\upstream-proof\issues\tee-third-loop.md`; proof: `...\upstream-proof\PROOF.md`.
 * U-bolt / ACIS placement composition was investigated and **does not reproduce** on
   `bced2a1a` or 0.6.9: structured and flat exports match point-for-point (ICP residual 0.0),
   and a synthetic non-identity placement composition matches the flat semantics (1e-9).
@@ -64,3 +68,9 @@ asserts the tee triangle count and the layer-colour material values.
   `...\upstream-proof\PROOF.md`.
 * This vendored copy stays at the tee patch only; the winding/seam fix is not vendored or
   claimed.
+* Task 4 seam-folding follow-up (duplicate directed welded edges on LooseFlange 312, Nut 175,
+  Collar 176, U-bolt bend 40 at 1 µm weld) was investigated further: the duplicates are
+  cross-face seam folds with exactly two incident triangles; `angled_ring` near-duplicate
+  sample cleanup was tried and did not change them. No code change is vendored; the required
+  fix is a tessellator seam-weld/fold repair with a synthetic non-watertight SAT fixture and
+  remains open (see REPORT.md Task 4).
