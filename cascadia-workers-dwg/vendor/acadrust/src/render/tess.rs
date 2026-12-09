@@ -3036,6 +3036,33 @@ fn facet_trimmed_torus(
         for (_, v, _) in &mut right {
             *v += shift;
         }
+        // Two trimmed circles at the same major angle bound *two* possible
+        // torus bands (the two halves of the torus between them). Their stored
+        // loop direction says which half is the face: for an outer boundary the
+        // material lies on the left of the loop, so the ring pair's parameter
+        // step must have the same sign as the loop's winding around the tube.
+        let winding = |ring: &Vec<(f64, f64)>| -> f64 {
+            ring.iter()
+                .zip(ring.iter().skip(1))
+                .map(|(previous, next)| next.0 - previous.0)
+                .sum()
+        };
+        let loop_sign = if winding(&parameters[0]) < 0.0 { -1.0 } else { 1.0 };
+        let step = right
+            .first()
+            .map_or(0.0, |point| point.1)
+            - left.first().map_or(0.0, |point| point.1);
+        // Only a half turn is ambiguous between the two torus bands; a
+        // narrow band's two trim circles leave no second full band to choose.
+        let half_turn = (step.abs() - std::f64::consts::PI).abs() < 0.25;
+        if half_turn && step.signum() == loop_sign {
+            // Move the second ring to the adjacent turn copy: same band width,
+            // opposite side of the torus.
+            let turn = -step.signum() * TAU;
+            for (_, v, _) in &mut right {
+                *v += turn;
+            }
+        }
         let world_radius = (major + minor)
             * place
                 .linear

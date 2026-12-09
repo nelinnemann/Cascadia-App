@@ -74,3 +74,22 @@ asserts the tee triangle count and the layer-colour material values.
   sample cleanup was tried and did not change them. No code change is vendored; the required
   fix is a tessellator seam-weld/fold repair with a synthetic non-watertight SAT fixture and
   remains open (see REPORT.md Task 4).
+
+### 3. Trimmed torus half-band emitted on the mirrored half (0.1.2, 2026-12-09)
+
+`facet_trimmed_torus` aligned a periodic two-ring band's second ring by rounding the
+parameter difference to a whole turn (`((left[0].1 - right[0].1)/TAU).round()*TAU`), which
+keeps the +pi/-pi representations distinct and can mesh the mirrored half of the band. For a
+half-turn ring pair the stored loop direction now selects the neighbouring turn (same width,
+opposite side); narrow bands are untouched.
+
+Upstream branch `fix/trimmed-torus-half-band` (based on `bced2a1a`): `97abca6`
+tests(render): cover the half-band side of a trimmed torus (red), `2b02fff`
+fix(render): tessellate a trimmed torus half-band on the side its loops bound (green; full lib
+suite 2631 passed / 0 failed / 3 ignored). Patch here:
+`vendor/acadrust-0.6.9-torus-half-band.patch`; upstream patches
+`.../upstream-proof/patches/0003-tests-torus-half-band.patch` and `0004-fix-*.patch`.
+
+Effect: U-bolt DIN 3570 DN80 bend bbox becomes 118 x 12 x 87.86 mm with centroid Z +21.30
+vs BricsCAD STEP +21.34, bend->stud centroid 92.08 vs 92.12 mm; duplicate directed weld
+edges on the bend 40 -> 0; culled == two-sided. Tee unchanged (3,315 / 3 open edges).
