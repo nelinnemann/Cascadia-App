@@ -93,3 +93,25 @@ suite 2631 passed / 0 failed / 3 ignored). Patch here:
 Effect: U-bolt DIN 3570 DN80 bend bbox becomes 118 x 12 x 87.86 mm with centroid Z +21.30
 vs BricsCAD STEP +21.34, bend->stud centroid 92.08 vs 92.12 mm; duplicate directed weld
 edges on the bend 40 -> 0; culled == two-sided. Tee unchanged (3,315 / 3 open edges).
+
+
+### 4. Signed surface orientations for negative torus minor radius / reversed cone (0.1.3, 2026-12-09)
+
+Two ACIS orientation sign conventions were dropped by `abs()`/an ignored flag, producing
+whole-face inward normals and wrong signed volumes on several purchased parts (LooseFlange,
+Collar, Nut, Elbow). Every inverted face has a **negative torus minor radius** or a cone
+`cos_half_angle = -1` (all face `sense` flags are `forward`):
+
+* `facet_torus` / `facet_trimmed_torus` use `|minor|` for geometry (correct) but the ACIS
+  oriented normal scales with `sign(r)`. Restore the sign on the normal only; the loop `v`
+  values are decoded from the same point set, so geometry is unchanged.
+* `ConeFrame::normal_at`: a cone/cylinder whose `cos_half_angle` is -1 stores its
+  parameterisation along -axis; flip the normal for those faces.
+
+Effect on PN-010328 (mm): LooseFlange signed volume 691,362 -> 127,884 (BricsCAD STEP
+127,584-127,984), Collar 260,346 -> 25,011 (STEP 25,055), Nut 635 -> 1,291 (STEP 1,293),
+elbow 1,696,193 -> 97,848; all faces now point outward (material-side test 0/32 inverted),
+culled vs two-sided renders match to 6 px for LooseFlange and 21 px for Collar (silhouette
+rasterisation). Tee 3,315 tris/102,080 mm3 and U-bolt 25,302 mm3 unchanged.
+
+Patch: `vendor/acadrust-0.6.9-signed-surface-normals.patch` (applies on top of patches 1-3).

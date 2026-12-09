@@ -27,7 +27,7 @@ OUT=${REGRESSION_OUT:-"$(mktemp -d)"}
 mkdir -p "$OUT"
 
 PATCH_SHA_EXPECTED=3CD8C3BDE40E3DFE9D8350A532397C5B98CFBD955B7B6488ED1A0B7D9FD859AC
-TORUS_PATCH_SHA_EXPECTED=BD47DE258399FA4BDCEB4B4372FB610437DBB3C5244D0355344267C53BC8D265
+TORUS_PATCH_SHA_EXPECTED=C82BBADFD094920A65F3F908C58645A42E0287EC0EC81D585E0AD9F5A3131A5D
 UPSTREAM_SHA_EXPECTED=A0DCAB7F550953DFF02252A0B941A47918142097D50071311135253F0C5FD84F
 fail=0
 if [ "$(id -u)" = 0 ]; then DOCKER="docker"; else DOCKER="sudo docker"; fi
@@ -45,7 +45,11 @@ torus_patch_sha=$(sed 's/\r$//' "$PKG/vendor/acadrust-0.6.9-torus-half-band.patc
 grep -q 'let loop_sign' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has the torus loop-sign rule"
 grep -q 'half_turn' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has the half-turn rule"
 grep -q 'Trimmed torus half-band emitted on the mirrored half' "$PKG/vendor/acadrust/PATCHES.md"; check $? "PATCHES.md records the torus half-band fix"
-grep -q '^version = "0.1.2"' "$PKG/Cargo.toml"; check $? "converter version is 0.1.2"
+grep -q '^version = "0.1.3"' "$PKG/Cargo.toml"; check $? "converter version is 0.1.3"
+grep -q 'minor_radius() < 0.0' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs restores the torus minor sign"
+grep -q 'cos_half < 0.0' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs flips reversed cones"
+signed_patch_sha=$(sed 's/\r$//' "$PKG/vendor/acadrust-0.6.9-signed-surface-normals.patch" | sha256sum | cut -d' ' -f1 | tr 'a-f' 'A-F')
+[ -n "$signed_patch_sha" ]; check $? "signed-surface patch present ($signed_patch_sha)"
 grep -q '^\[patch.crates-io\]' "$PKG/Cargo.toml"; check $? "Cargo.toml has [patch.crates-io]"
 grep -A2 'name = "acadrust"' "$PKG/Cargo.lock" | grep -q 'source ='; [ $? -ne 0 ]; check $? "Cargo.lock acadrust is a path dependency"
 grep -q 'scratch.layers = document.layers.clone();' "$PKG/src/structure.rs"; check $? "structure.rs copies the layer table"

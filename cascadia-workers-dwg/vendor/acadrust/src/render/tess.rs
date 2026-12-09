@@ -416,7 +416,7 @@ pub(crate) fn facing_votes(triangles: &[Vector3]) -> (usize, usize) {
     (inward, outward)
 }
 
-/// Möller–Trumbore: does the ray from `origin` along `direction` cross the
+/// MÃ¶llerâ€“Trumbore: does the ray from `origin` along `direction` cross the
 /// triangle at a positive distance?
 fn ray_hits_triangle(origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3) -> bool {
     let (e1, e2) = (b - a, c - a);
@@ -822,7 +822,7 @@ fn facet_procedural(
     tess.normals.extend(normals);
 }
 
-/// Least-squares affine map `(u, v) → point` through the given pairs; the
+/// Least-squares affine map `(u, v) â†’ point` through the given pairs; the
 /// mean point where the parameters are degenerate (collinear or one point).
 fn affine_fit(pairs: &[((f64, f64), Vector3)]) -> impl Fn(f64, f64) -> Vector3 + Clone {
     let count = pairs.len().max(1) as f64;
@@ -2287,6 +2287,12 @@ impl ConeFrame {
         if self.major.cross(&self.minor).dot(&self.axis) < 0.0 {
             normal = normal * -1.0;
         }
+        // ACIS stores a reversed cone orientation as cos_half = -1 (sin_half
+        // stays 0 for the cylinder case). The parameterisation then measures
+        // v along -axis, so the surface normal points the other way.
+        if self.cos_half < 0.0 {
+            normal = normal * -1.0;
+        }
         if flip {
             normal = normal * -1.0;
         }
@@ -2745,6 +2751,12 @@ fn facet_torus(
         let v = TAU * (row as f64 / rows as f64);
         let tube = east * u.cos() + north * u.sin();
         let mut normal = unit(tube * v.cos() + normal * v.sin()).unwrap_or(tube);
+        // A torus surface whose minor radius is negative is the same set of
+        // points, but its oriented normal is the opposite one. `abs()` above
+        // is right for geometry and wrong for orientation; restore the sign.
+        if torus.minor_radius() < 0.0 {
+            normal = normal * -1.0;
+        }
         if flip {
             normal = normal * -1.0;
         }
@@ -2850,7 +2862,11 @@ fn facet_trimmed_torus(
     };
     let normal_at = |u: f64, v: f64| {
         let radial = east * u.cos() + north * u.sin();
-        place.normal(oriented(radial * v.cos() + axis * v.sin(), sense))
+        // See facet_torus: a negative minor radius flips the oriented normal,
+        // while the geometry above uses |r| and the loops' v is decoded from
+        // the same point set, so only the normal side needs the sign.
+        let sign = if torus.minor_radius() < 0.0 { -1.0 } else { 1.0 };
+        place.normal(oriented(radial * v.cos() + axis * v.sin(), sense)) * sign
     };
     let mut emit = |vertices: [(f64, f64, Vector3); 3]| {
         let uv = vertices.map(|(u, v, _)| (u, v));
@@ -3554,7 +3570,7 @@ fn edge_parameters(
 ///
 /// ACIS stores the range in the edge's own direction. When the edge runs
 /// against its curve (`reversed`), edge parameter `s` is curve parameter
-/// `-s`, so the stored `[s0, s1]` is the curve span `-s0 → -s1`. Some writers
+/// `-s`, so the stored `[s0, s1]` is the curve span `-s0 â†’ -s1`. Some writers
 /// store the curve span itself instead; the reading whose ends land on the
 /// edge's vertices wins, and without vertices the ACIS rule is taken.
 fn curve_range(
