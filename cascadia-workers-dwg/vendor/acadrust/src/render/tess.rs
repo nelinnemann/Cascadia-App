@@ -416,7 +416,7 @@ pub(crate) fn facing_votes(triangles: &[Vector3]) -> (usize, usize) {
     (inward, outward)
 }
 
-/// MÃ¶llerâ€“Trumbore: does the ray from `origin` along `direction` cross the
+/// Moller-Trumbore: does the ray from `origin` along `direction` cross the
 /// triangle at a positive distance?
 fn ray_hits_triangle(origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3) -> bool {
     let (e1, e2) = (b - a, c - a);
@@ -822,7 +822,7 @@ fn facet_procedural(
     tess.normals.extend(normals);
 }
 
-/// Least-squares affine map `(u, v) â†’ point` through the given pairs; the
+/// Least-squares affine map `(u, v) -> point` through the given pairs; the
 /// mean point where the parameters are degenerate (collinear or one point).
 fn affine_fit(pairs: &[((f64, f64), Vector3)]) -> impl Fn(f64, f64) -> Vector3 + Clone {
     let count = pairs.len().max(1) as f64;
@@ -3570,7 +3570,7 @@ fn edge_parameters(
 ///
 /// ACIS stores the range in the edge's own direction. When the edge runs
 /// against its curve (`reversed`), edge parameter `s` is curve parameter
-/// `-s`, so the stored `[s0, s1]` is the curve span `-s0 â†’ -s1`. Some writers
+/// `-s`, so the stored `[s0, s1]` is the curve span `-s0 -> -s1`. Some writers
 /// store the curve span itself instead; the reading whose ends land on the
 /// edge's vertices wins, and without vertices the ACIS rule is taken.
 fn curve_range(
