@@ -42,3 +42,25 @@ update the two digests above; `cargo build --locked` (the worker image build)
 proves the vendored path resolves. The regression script
 [`cascadia-workers-dwg/scripts/check-regressions.sh`](../../scripts/check-regressions.sh)
 asserts the tee triangle count and the layer-colour material values.
+
+## Upstream PR status (2026-12-09)
+
+* Upstream repository: <https://github.com/hakanaktt/acadrust>, default branch `main`,
+  base commit `bced2a1a2a0ec0ca84bbf026a0a8f1cc295d08f9` (verified 2026-12-09).
+* The tee patch is upstream-ready: it applies cleanly to `bced2a1a` with `git apply -p1`,
+  is committed there as `a66087155c1eabfadfd987930000b1f37f18b6fb` on branch
+  `fix/trimmed-cone-third-loop`, and its `git format-patch` export is
+  `%TEMP%\CascadiaPdm\agents\acadrust-tess-1\upstream-proof\patches\0001-tee-third-loop.patch`.
+  Upstream issue draft: `...\upstream-proof\issues\tee-third-loop.md`.
+* U-bolt / ACIS placement composition was investigated and **does not reproduce** on
+  `bced2a1a` or 0.6.9: structured and flat exports match point-for-point (ICP residual 0.0),
+  and a synthetic non-identity placement composition matches the flat semantics (1e-9).
+  No upstream issue. See `...\upstream-proof\issues\ubolt-placement-investigation.md`.
+* A second defect is confirmed on `bced2a1a` and is **not fixed**: trimmed torus/cone faces
+  emit coincident sub-micron sliver triangles, producing 312 duplicate directed welded edges
+  on the LooseFlange solid, 175 on Nut-ISO-4033-M10, 176 on Collar-EN-1092-1-33 and 40 on the
+  U-bolt bend (studs 0). Issue draft:
+  `...\upstream-proof\issues\looseflange-seam-folding.md`; proof pack
+  `...\upstream-proof\PROOF.md`.
+* This vendored copy stays at the tee patch only; the winding/seam fix is not vendored or
+  claimed.
