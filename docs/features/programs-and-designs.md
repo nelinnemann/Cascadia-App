@@ -498,8 +498,9 @@ When an ECO is released, branch-specific references are merged:
 
 1. The cross-design reference is removed (branch-aware).
 2. A usage copy is created from the referenced item.
-3. BOM relationships are remapped to the new usage copy.
-4. Supports batch chain mode (`itemIds` array) for pulling in an entire ancestor chain at once.
+3. The definition's vault-file references are copied onto the usage copy. The rows keep the definition's storage paths (the vault still stores one file), versions and category/primary flags — the same sharing a design clone does — so the usage's Files card and CAD viewer show the definition's files instead of an empty part.
+4. BOM relationships are remapped to the new usage copy.
+5. Supports batch chain mode (`itemIds` array) for pulling in an entire ancestor chain at once.
 
 **Deleting the referenced item** — the hard delete behind `DELETE /api/v1/parts/:id`, and `DELETE /api/v1/items/:id` without a branch — is refused while any design still references it, on that design's main or on a change-order or workspace branch that is still open. The refusal names the referencing designs the caller can read and counts the rest. `referenced_item_id` carries no foreign key, so nothing would cascade: a reference left behind would name nothing, the structure tree would resolve no node for it, and there would be no node to remove it from. Remove the references first. A branch's `deleted` marker, or an addition on a branch that has since been archived, is bookkeeping rather than a reference, and goes with the item. [Versioning](./versioning.md#deleting-an-item-and-what-survives) covers everything else that bounds a hard delete.
 

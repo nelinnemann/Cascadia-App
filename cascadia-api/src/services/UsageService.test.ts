@@ -42,6 +42,7 @@ import {
   items,
   parts,
   programs,
+  vaultFiles,
 } from '@/db/schema'
 import { NotFoundError, ValidationError } from '@/errors'
 import { takeFirst } from '@/db/take-first'
@@ -494,6 +495,73 @@ describe('UsageService', () => {
       expect(result.usage.revision).toBe('-')
       expect(result.usage.designId).toBe(designId)
       expect(result.usage.name).toBe('Widget Definition')
+    })
+
+    it('copies the definition vault file references onto the usage', async () => {
+      const definition = await insertDefinitionPart()
+
+      await testDb.db.insert(vaultFiles).values([
+        {
+          itemId: definition.id,
+          fileName: 'P-1000.dwg',
+          originalFileName: 'P-1000.dwg',
+          fileSize: 2048,
+          mimeType: 'application/acad',
+          fileHash: 'a'.repeat(64),
+          storagePath: 'vault/ab/P-1000.dwg',
+          fileVersion: 3,
+          isLatestVersion: true,
+          uploadedBy: user.id,
+          fileCategory: 'drawing',
+          categorySource: 'manual',
+          isPrimaryModel: true,
+          metadata: { note: 'the definition keeps the bytes' },
+        },
+        {
+          // A soft-deleted version is not part of the definition's head.
+          itemId: definition.id,
+          fileName: 'P-1000-old.dwg',
+          originalFileName: 'P-1000.dwg',
+          fileSize: 1024,
+          mimeType: 'application/acad',
+          fileHash: 'b'.repeat(64),
+          storagePath: 'vault/cd/P-1000-old.dwg',
+          fileVersion: 2,
+          isLatestVersion: false,
+          uploadedBy: user.id,
+          fileCategory: 'drawing',
+          deletedAt: new Date(),
+          deletedBy: user.id,
+        },
+      ])
+
+      const { usage } = await UsageService.createUsage(
+        {
+          definitionId: definition.id,
+          targetDesignId: designId,
+        },
+        user.id,
+      )
+
+      const copied = await testDb.db
+        .select()
+        .from(vaultFiles)
+        .where(eq(vaultFiles.itemId, usage.id))
+
+      expect(copied).toHaveLength(1)
+      const copiedFile = takeFirst(copied)
+      expect(copiedFile).toMatchObject({
+        fileName: 'P-1000.dwg',
+        originalFileName: 'P-1000.dwg',
+        storagePath: 'vault/ab/P-1000.dwg',
+        fileVersion: 3,
+        isLatestVersion: true,
+        fileCategory: 'drawing',
+        categorySource: 'manual',
+        isPrimaryModel: true,
+        isCheckedOut: false,
+      })
+      expect(copiedFile.uploadedBy).toBe(user.id)
     })
 
     it('copies type-specific data from definition', async () => {

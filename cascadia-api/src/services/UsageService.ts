@@ -2,12 +2,13 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db, withTx } from '../db'
 import { notDeleted } from '../db/filters'
 import { itemRelationships, items } from '../db/schema/items'
 import { branchItems } from '../db/schema/versioning'
 import { designs } from '../db/schema/designs'
+import { vaultFiles } from '../db/schema/vault'
 import { ITEM_CREATED, RELATIONSHIP_ADDED, publishDomainEvent } from '../events'
 import { NotFoundError, ValidationError } from '../errors'
 import { getTypeHandler } from '../items/type-handlers'
@@ -256,7 +257,20 @@ export class UsageService {
         input.overrides?.typeSpecific,
       )
 
-      // 7. A usage is a new master, announced the way every other new master
+      // 7. Give the usage the definition's file references. A usage copy does
+      // not own a second copy of the bytes: every row points at the same
+      // storage path, exactly as the design-clone job does it. Without this,
+      // a part pulled into a design from another design (a cross-reference
+      // pull-in, or any caller of this service) had an empty Files card and
+      // no CAD model on its page.
+      await this.copyVaultFileReferences(
+        client,
+        definition.id,
+        usage.id,
+        userId,
+      )
+
+      // 8. A usage is a new master, announced the way every other new master
       // is — `ItemService.create`, `createOnBranch`. This was the one creation
       // path that said nothing, so a subtree pulled into a design reached no
       // consumer at all. In the transaction that inserts it: the caller's when
@@ -838,6 +852,66 @@ export class UsageService {
   // ============================================================================
   // Private Methods
   // ============================================================================
+
+  /**
+   * Copy the definition's vault-file references onto a new usage copy.
+   *
+   * A usage copy holds file *references*, not bytes: every copied row keeps
+   * the definition row's `storagePath`, so the vault still stores one file.
+   * This is the same model the design-clone job already uses; a usage created
+   * any other way (cross-design pull-in included) must agree with it or the
+   * usage page shows an empty Files card and no CAD model.
+   *
+   * The copied rows keep their version number, latest flag, applicability and
+   * primary/thumbnail flags so the per-item "one latest head" invariant holds
+   * for the copy as it did for the definition. Checkout state is not copied:
+   * the definition's lock belongs to the definition, and a brand-new usage
+   * copy is never checked out. Main-branch rows only, because this writes a
+   * usage on main and a branch-only file is not part of the definition's
+   * branchless head.
+   */
+  private static async copyVaultFileReferences(
+    client: TransactionClient | typeof db,
+    definitionId: string,
+    usageItemId: string,
+    userId: string,
+  ): Promise<number> {
+    const definitionFiles = await client
+      .select()
+      .from(vaultFiles)
+      .where(
+        and(
+          eq(vaultFiles.itemId, definitionId),
+          isNull(vaultFiles.branchId),
+          isNull(vaultFiles.deletedAt),
+        ),
+      )
+    if (definitionFiles.length === 0) return 0
+
+    await client.insert(vaultFiles).values(
+      definitionFiles.map((file) => ({
+        itemId: usageItemId,
+        fileName: file.fileName,
+        originalFileName: file.originalFileName,
+        fileSize: file.fileSize,
+        mimeType: file.mimeType,
+        fileHash: file.fileHash,
+        storageType: file.storageType,
+        storagePath: file.storagePath,
+        fileVersion: file.fileVersion,
+        isLatestVersion: file.isLatestVersion,
+        uploadedBy: userId,
+        fileCategory: file.fileCategory,
+        categorySource: file.categorySource,
+        isPrimaryModel: file.isPrimaryModel,
+        isItemThumbnail: file.isItemThumbnail,
+        cadMetadata: file.cadMetadata,
+        metadata: file.metadata,
+        applicability: file.applicability,
+      })),
+    )
+    return definitionFiles.length
+  }
 
   /**
    * Copy type-specific data from definition to usage, respecting inheritance config.
