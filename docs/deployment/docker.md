@@ -96,8 +96,9 @@ polygonCount }]`, one entry per leaf part. The GLB's leaf nodes also carry
 - A `thumbnail.png` vault row (`thumbnail` category) linked from the source,
   GLB and STL rows through `thumbnail_file_id`; the converter renders it
   in-process, so no Xvfb/browser is needed.
-- A binary STL vault row, exposed as `outputFileIds` (Python-parity field), and
-  the GLB as `glbFileIds`. Both are `cad_model` files; the GLB is made primary.
+- A binary STL vault row only when the job's `outputFormats` names `stl`,
+  exposed as `outputFileIds` (Python-parity field), and the GLB as
+  `glbFileIds`. Both are `cad_model` files; the GLB is made primary.
 
 ### CAD Converter (`cascadia-workers-cad/Dockerfile`)
 

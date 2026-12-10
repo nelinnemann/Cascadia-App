@@ -8,14 +8,13 @@ export const CAD_OUTPUT_FORMATS = ['glb', 'stl'] as const
 export type CadOutputFormat = (typeof CAD_OUTPUT_FORMATS)[number]
 
 /**
- * What a deployment stores when `CAD_DEFAULT_OUTPUT_FORMATS` is unset: both,
- * as every conversion did before the setting existed. The Python worker's
- * payload model carries the same pair for rows queued before `outputFormats`.
+ * What a deployment stores when `CAD_DEFAULT_OUTPUT_FORMATS` is unset: GLB
+ * only, the format the web viewer renders. STL is opt-in per request (`stl`
+ * in `outputFormats`) because it costs a second OCCT tessellation pass and a
+ * second vault row. A payload queued before `outputFormats` existed is read
+ * by the jobs worker as GLB only, for the same reason.
  */
-const BUILTIN_CAD_OUTPUT_FORMATS: ReadonlyArray<CadOutputFormat> = [
-  'glb',
-  'stl',
-]
+const BUILTIN_CAD_OUTPUT_FORMATS: ReadonlyArray<CadOutputFormat> = ['glb']
 
 /**
  * A non-empty list of derivative formats, for the API body and the job
@@ -32,8 +31,8 @@ function isCadOutputFormat(value: string): value is CadOutputFormat {
  * Parse a `CAD_DEFAULT_OUTPUT_FORMATS` value: a comma-separated list of
  * {@link CAD_OUTPUT_FORMATS}, case-insensitive.
  *
- * Unset or blank means "not configured" and yields the built-in pair — blank
- * included, because a compose file passing the variable through as
+ * Unset or blank means "not configured" and yields the built-in default —
+ * blank included, because a compose file passing the variable through as
  * `${CAD_DEFAULT_OUTPUT_FORMATS:-}` delivers an empty string when the operator
  * set nothing. Anything else must name at least one known format and nothing
  * unknown, or this throws an error naming the variable: a typo (`gltf`) or a
@@ -57,7 +56,7 @@ export function parseCadOutputFormats(
         `${CAD_OUTPUT_FORMATS.join(', ')} naming at least one format ` +
         `(got ${JSON.stringify(raw)}` +
         (unknown.length > 0 ? `; unknown: ${unknown.join(', ')}` : '') +
-        '). Unset it to store both.',
+        '). Unset it to store GLB only.',
     )
   }
   return [...new Set(entries.filter(isCadOutputFormat))]
@@ -95,7 +94,7 @@ export const cadConversionPayloadSchema = z.object({
    * route always does. It stays optional because this is a core job type that
    * modules submit too, and existing submitters predate the field: a payload
    * without it, like a row queued before it existed, is read by the worker as
-   * both formats. Never empty — that would store nothing.
+   * GLB only (`stl` is opt-in). Never empty — that would store nothing.
    */
   outputFormats: cadOutputFormatsSchema.optional(),
   meshQuality: z.enum(['preview', 'standard', 'high']).default('standard'),

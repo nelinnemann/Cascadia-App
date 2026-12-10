@@ -106,7 +106,7 @@ const convertInputSchema = z.object({
       'Derivative formats to store: `glb` (the web viewer format) and/or ' +
         '`stl` (3D printing, CAM, import into other tools). Omitted, the ' +
         'server uses its configured default, `CAD_DEFAULT_OUTPUT_FORMATS` — ' +
-        'both unless the deployment changes it. STL is stored regardless ' +
+        'GLB unless the deployment changes it. STL is stored regardless ' +
         'when `decompose` is true, and as a fallback when none of the ' +
         'requested formats could be produced (an IGES source has no GLB).',
     ),

@@ -223,9 +223,9 @@ refusal looks like, in
 
 ### CAD Conversion Output
 
-| Variable                     | Default   | Description                                                                                                       |
-| ---------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------- |
-| `CAD_DEFAULT_OUTPUT_FORMATS` | `glb,stl` | Mesh formats a CAD conversion stores when its request names none. Comma-separated `glb`, `stl` (case-insensitive) |
+| Variable                     | Default | Description                                                                                                       |
+| ---------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| `CAD_DEFAULT_OUTPUT_FORMATS` | `glb`   | Mesh formats a CAD conversion stores when its request names none. Comma-separated `glb`, `stl` (case-insensitive) |
 
 Read by the **app**, not by either converter. The app resolves the formats when it
 queues a conversion and writes them into the job, so the converter stores
@@ -234,10 +234,10 @@ already queued. A caller can still choose per request with `outputFormats` on
 `POST /api/v1/files/{fileId}/convert`.
 
 - `glb` is what the web viewer renders, with per-face colours; `stl` is for 3D
-  printing, CAM and importing into other tools. Set `glb` alone for a
-  deployment that only views models in the browser; keep the default wherever
-  anyone downloads STL.
-- Unset or blank means `glb,stl`. Any other value must name at least one of
+  printing, CAM and importing into other tools. The default stores GLB only;
+  add `stl` to the setting (or to a request's `outputFormats`) wherever anyone
+  downloads STL.
+- Unset or blank means `glb`. Any other value must name at least one of
   `glb` and `stl` and nothing else: a typo (`gltf`) or an empty list (`,`)
   stops the app at boot with an error naming the variable.
 - Decomposing an assembly (`decompose: true`) always stores STL as well — the

@@ -10,9 +10,9 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { useMemo } from 'react'
-import { parseCadBom } from '@cascadia/commons/connectors/cad-bom'
 import { formatPartDesignation } from '@cascadia/commons/types/variants'
 import { CadBomTable } from './CadBomTable'
+import { parseCadBom } from './cadBom'
 import type { BOMTreeNode } from '@/components/bom/types'
 import type { ColumnDefinition } from '@/components/bom/BomTreeView'
 import type { OptionModel } from '@cascadia/commons/types/variants'

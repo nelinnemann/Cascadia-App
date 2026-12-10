@@ -163,6 +163,17 @@ export interface ConversionChildResult {
   childPid: number | null
   /** Highest resident size seen by the poller; `null` where procfs is absent. */
   peakRssBytes: number | null
+  /** Xref staging/placeholder counts reported by the DWG converter. */
+  xref?: {
+    xrefDepth?: number
+    xrefRecords?: number
+    xrefStaged?: number
+    xrefUnresolved?: number
+    xrefReadFailed?: number
+    xrefShaMismatch?: number
+    xrefStagedBytes?: number
+    xrefPlaceholders?: number
+  } | null
 }
 
 const RSS_POLL_MS = 1000

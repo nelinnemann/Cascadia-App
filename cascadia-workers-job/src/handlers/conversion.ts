@@ -541,9 +541,23 @@ interface BomSnapshot {
   sourceFileSha256?: string
 }
 
+interface XrefCounters {
+  [key: string]: number | undefined
+  xrefDepth: number
+  xrefRecords: number
+  xrefStaged: number
+  xrefUnresolved: number
+  xrefReadFailed: number
+  xrefShaMismatch: number
+  xrefStagedBytes: number
+  xrefSnapshotSource?: number
+  xrefFallbackBomChildren?: number
+  xrefFallbackFailed?: number
+}
+
 interface StagedXrefs {
   mapPath: string | null
-  counters: Record<string, number>
+  counters: XrefCounters
   warnings: Array<string>
 }
 
@@ -581,7 +595,7 @@ async function stageXrefs(options: {
   storage: { retrieve: (storagePath: string) => Promise<Buffer> }
 }): Promise<StagedXrefs> {
   const { itemId, temporaryDir, storage } = options
-  const counters: Record<string, number> = {
+  const counters: XrefCounters = {
     xrefDepth: xrefDepthFromEnv(),
     xrefRecords: 0,
     xrefStaged: 0,
@@ -686,9 +700,12 @@ async function stageXrefs(options: {
   for (const record of records) {
     const label = record.blockName ?? record.basename ?? record.path ?? 'xref'
     let targetItemId: string | null = null
-    if (record.targetItemNumber) targetItemId = await itemIdForNumber(record.targetItemNumber)
+    if (record.targetItemNumber)
+      targetItemId = await itemIdForNumber(record.targetItemNumber)
     if (!targetItemId && record.basename) {
-      targetItemId = await itemIdForNumber(record.basename.replace(/\.dwg$/i, ''))
+      targetItemId = await itemIdForNumber(
+        record.basename.replace(/\.dwg$/i, ''),
+      )
     }
     if (!targetItemId) {
       counters.xrefUnresolved++
@@ -713,7 +730,9 @@ async function stageXrefs(options: {
     )
     if (!dwgRow) {
       counters.xrefUnresolved++
-      warnings.push(`xref ${label}: target item has no DWG; the conversion will show a placeholder`)
+      warnings.push(
+        `xref ${label}: target item has no DWG; the conversion will show a placeholder`,
+      )
       continue
     }
     let bytes: Buffer
@@ -938,7 +957,11 @@ async function convertAndStore(
     let xrefStage: StagedXrefs | null = null
     if (operation === 'dwg') {
       try {
-        xrefStage = await stageXrefs({ itemId: source.itemId, temporaryDir, storage })
+        xrefStage = await stageXrefs({
+          itemId: source.itemId,
+          temporaryDir,
+          storage,
+        })
         await context.log.info('DWG xref staging', xrefStage.counters)
         for (const warning of xrefStage.warnings) {
           await context.log.warn(warning)

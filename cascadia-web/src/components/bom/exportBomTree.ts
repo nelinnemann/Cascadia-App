@@ -6,8 +6,15 @@ import {
   formatPartDesignation,
 } from '@cascadia/commons/types/variants'
 import type { BOMTreeNode } from './types'
-import type { CadBomRow } from '@cascadia/commons/connectors/cad-bom'
 import { downloadDatedCsv } from '@/utils/download'
+
+/** The local CAD BOM row shape from `items/part-relationships/cadBom`. */
+interface CadBomCsvRow {
+  cadName: string | null
+  type: string | null
+  quantity: string | null
+  properties: Record<string, unknown>
+}
 
 interface ExportOptions {
   filename?: string
@@ -18,7 +25,7 @@ interface ExportOptions {
    * their property keys becomes extra columns. The linked rows keep their
    * existing column positions and get blank cells in those columns.
    */
-  cadBomRows?: Array<CadBomRow>
+  cadBomRows?: Array<CadBomCsvRow>
 }
 
 interface FlattenedNode {
@@ -116,7 +123,7 @@ export function exportBomTreeToCsv(
   const includeCad = cadBomRows.length > 0
   const cadPropertyColumns = includeCad
     ? Array.from(
-        new Set(cadBomRows.flatMap((row) => Object.keys(row.Properties ?? {}))),
+        new Set(cadBomRows.flatMap((row) => Object.keys(row.properties ?? {}))),
       )
         .filter((key) => !['Name', 'Type', 'Qty', 'Quantity'].includes(key))
         .sort((left, right) => left.localeCompare(right))
@@ -147,8 +154,11 @@ export function exportBomTreeToCsv(
     headers.push('Source', ...cadPropertyColumns)
   }
 
-  const cadProperties = (row: CadBomRow): Array<string> =>
-    cadPropertyColumns.map((key) => row.Properties?.[key] ?? '')
+  const cadProperties = (row: CadBomCsvRow): Array<string> =>
+    cadPropertyColumns.map((key) => {
+      const value = row.properties?.[key]
+      return value == null ? '' : String(value)
+    })
 
   // Build rows. Linked parts stay in their existing columns; CAD-only rows are
   // marked in Source and carry their CAD-authored properties in the appended
@@ -186,12 +196,12 @@ export function exportBomTreeToCsv(
       const row: Array<unknown> = [
         0,
         '',
-        cadRow.CadName,
-        cadRow.CadName,
+        cadRow.cadName,
+        cadRow.cadName,
         '',
         '',
-        cadRow.Type ?? '',
-        cadRow.Quantity ?? '',
+        cadRow.type ?? '',
+        cadRow.quantity ?? '',
         '',
         '',
         '',
