@@ -83,6 +83,39 @@ const extensionOrderRank = (file: FileRecord): number => {
   return 4
 }
 
+/** The native CAD formats. Everything else in the vault is a derivative of one of these. */
+const NATIVE_CAD_EXTENSIONS = ['dwg', 'dxf']
+
+/** Viewable 3D derivatives the CAD converter generates from a native model. */
+const VIEWABLE_3D_EXTENSIONS = ['glb', 'gltf', 'stl', 'obj', '3mf']
+
+const fileExtension = (file: FileRecord): string =>
+  file.originalFileName.toLowerCase().split('.').pop() ?? ''
+
+const isNativeCadFile = (file: FileRecord): boolean =>
+  NATIVE_CAD_EXTENSIONS.includes(fileExtension(file))
+
+/**
+ * The file the list marks `Primary`.
+ *
+ * Legacy rows carry `isPrimaryModel` on the exported GLB, not on the DWG: that flag is what the CAD
+ * viewer uses to pick the model it renders, so it is deliberately left alone here. For *display* the
+ * native DWG/DXF wins whenever the item has one — the native file is the model the workshop opens,
+ * and every STEP/GLB/PDF beside it was generated from it — with the newest native version winning
+ * among its own versions. Only an item with no native file falls back to the stored flag.
+ */
+export const displayPrimaryFileId = (files: Array<FileRecord>): string | null => {
+  const natives = files.filter(isNativeCadFile)
+  if (natives.length > 0) {
+    const latest = natives.filter((file) => file.isLatestVersion)
+    const pool = latest.length > 0 ? latest : natives
+    return pool.reduce((best, file) =>
+      file.fileVersion > best.fileVersion ? file : best,
+    ).id
+  }
+  return files.find((file) => file.isPrimaryModel)?.id ?? null
+}
+
 const compareFilesForDisplay = (a: FileRecord, b: FileRecord): number => {
   // DWG/DXF is the native model and must lead even when legacy data marks a
   // STEP file as primary. Within a format group the primary file still leads.
@@ -194,6 +227,9 @@ export function FileList({
       )
     : files
   const orderedFiles = effectiveFiles.slice().sort(compareFilesForDisplay)
+  // Which row the list calls "primary". The stored `isPrimaryModel` flag is not the answer for
+  // items whose rows mark the GLB: see displayPrimaryFileId.
+  const displayPrimaryId = displayPrimaryFileId(effectiveFiles)
 
   const loadFiles = () => invalidate('files')
 
@@ -399,7 +435,8 @@ export function FileList({
   }
 
   const getCategoryBadge = (file: FileRecord) => {
-    const extension = file.originalFileName.toLowerCase().split('.').pop() ?? ''
+    const extension = fileExtension(file)
+    const isNative = NATIVE_CAD_EXTENSIONS.includes(extension)
     const isStep = ['step', 'stp', 'iges', 'igs'].includes(extension)
     const is2dDrawing = [
       'pdf',
@@ -409,19 +446,28 @@ export function FileList({
       'drw',
       'catdrawing',
     ].includes(extension)
+    const is3dDerivative = VIEWABLE_3D_EXTENSIONS.includes(extension)
+    const isPrimaryRow =
+      displayPrimaryId !== null && file.id === displayPrimaryId
 
     let label: string | null = null
     let variant: 'default' | 'secondary' | 'outline' | 'success' = 'secondary'
 
-    if (file.isPrimaryModel && ['dwg', 'dxf'].includes(extension)) {
-      // The native BricsCAD model is the actual CAD model; the exported
-      // STEP/PDF files are derivatives of it.
+    if (isNative) {
+      // The native BricsCAD model is the actual CAD model — for every DWG/DXF row, whichever row
+      // the legacy `isPrimaryModel` flag happens to be on. The STEP/GLB/PDF beside it are exports
+      // of this file.
       label = 'CAD Model'
       variant = 'default'
     } else if (isStep) {
       label = '3D STEP'
     } else if (is2dDrawing) {
       label = '2D Drawing'
+    } else if (is3dDerivative) {
+      // The converter's GLB/STL is a viewable derivative, not the model. Its stored category is
+      // `cad_model`, whose badge text is also "CAD Model", so name it here or the derivative would
+      // claim to be the file it was generated from.
+      label = '3D Model'
     } else if (isFileCategory(file.fileCategory)) {
       const config = FILE_CATEGORY_DEFINITIONS[file.fileCategory]
       if (config.badged) {
@@ -430,14 +476,16 @@ export function FileList({
       }
     }
 
-    if (!label) return null
+    if (!label && !isPrimaryRow) return null
 
     return (
       <div className="flex items-center gap-1">
-        <Badge variant={variant} className="text-xs">
-          {label}
-        </Badge>
-        {file.isPrimaryModel && ['dwg', 'dxf'].includes(extension) && (
+        {label && (
+          <Badge variant={variant} className="text-xs">
+            {label}
+          </Badge>
+        )}
+        {isPrimaryRow && (
           <Badge variant="success" className="text-xs">
             Primary
           </Badge>
