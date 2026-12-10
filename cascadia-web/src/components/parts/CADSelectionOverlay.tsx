@@ -12,10 +12,11 @@ import {
   MousePointerClick,
   X,
 } from 'lucide-react'
+import { bomRowLabel, isBomRowPart, isPlmPart } from './cad-node-part'
+import { summarizeSelectionGroup } from './cad-selection-group'
 import type { CADPartTreeVisibility } from './CADPartTree'
 import type { CADSelectionState } from './useCADSelectionState'
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
-import { bomRowLabel, isBomRowPart, isPlmPart } from './cad-node-part'
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -128,33 +129,18 @@ function CADSelectionGroupCaption({
   if (!group) return null
   const keys = new Set(selection.selectedNodeKeys)
   const nodes = selection.nodes.filter((node) => keys.has(node.nodeKey))
-  const total = nodes.length
-  const firstPart = nodes[0]?.part ?? null
-  const uniform =
-    total > 0 &&
-    nodes.every(
-      (node) =>
-        node.part !== null &&
-        (firstPart === null
-          ? false
-          : isBomRowPart(firstPart) && isBomRowPart(node.part)
-            ? node.part.rowKey === firstPart.rowKey
-            : isPlmPart(firstPart) &&
-              isPlmPart(node.part) &&
-              node.part.itemId === firstPart.itemId),
-    )
-  const resolved = nodes.filter((node) => node.part !== null).length
+  const { total, resolved, uniformPart } = summarizeSelectionGroup(nodes)
 
   let title = group.label
   let detail = `${total} ${total === 1 ? 'part' : 'parts'} selected`
   let badge: string | null = null
-  if (uniform && isBomRowPart(firstPart)) {
-    title = `${total} \u00D7 ${bomRowLabel(firstPart)}`
+  if (uniformPart !== null && isBomRowPart(uniformPart)) {
+    title = `${total} \u00D7 ${bomRowLabel(uniformPart)}`
     detail = 'drawing BOM parts'
     badge = 'BOM'
-  } else if (uniform && isPlmPart(firstPart)) {
-    title = `${total} \u00D7 ${firstPart.itemNumber}`
-    detail = firstPart.name ?? 'linked parts'
+  } else if (uniformPart !== null && isPlmPart(uniformPart)) {
+    title = `${total} \u00D7 ${uniformPart.itemNumber}`
+    detail = uniformPart.name ?? 'linked parts'
     badge = 'linked'
   } else if (total > 0) {
     detail = `${total} ${total === 1 ? 'part' : 'parts'} \u00B7 ${resolved} resolved`
@@ -226,17 +212,54 @@ export function CADSelectionMenu({
   if (!node) {
     if (group) {
       // A group selection is several parts: linking and copying are one-part
-      // operations, so the menu offers the two things it can do as a group.
+      // operations, so the menu keeps those for a single part. It still can
+      // navigate when the group is ONE part seen many times — an XREF group is
+      // exactly that, because every solid inside the xref resolves to the
+      // xref's item. Mixed groups and drawing-only BOM rows have no page.
+      const keys = new Set(selection.selectedNodeKeys)
+      const nodes = selection.nodes.filter((candidate) =>
+        keys.has(candidate.nodeKey),
+      )
+      const { total, uniformPart } = summarizeSelectionGroup(nodes)
+      const groupRoute =
+        uniformPart !== null && isPlmPart(uniformPart)
+          ? getItemDetailPath(uniformPart.itemType, uniformPart.itemId)
+          : null
       return (
         <ContextMenuContent className="max-w-xs">
           <ContextMenuLabel className="truncate">
-            {group.label}
+            {groupRoute && uniformPart !== null && isPlmPart(uniformPart)
+              ? `${total} \u00D7 ${uniformPart.itemNumber}`
+              : group.label}
           </ContextMenuLabel>
           <ContextMenuSeparator />
           <ContextMenuItem disabled>
             <MousePointerClick className="mr-1.5 h-3.5 w-3.5" />
             {selection.selectedNodeKeys.length} parts selected
           </ContextMenuItem>
+          {groupRoute && (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                data-testid="cad-selection-group-open-new-tab"
+                onClick={() =>
+                  // noopener/noreferrer: the new tab must not get a handle back
+                  // to this window through `opener`.
+                  window.open(groupRoute, '_blank', 'noopener,noreferrer')
+                }
+              >
+                <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                Open in new tab
+              </ContextMenuItem>
+              <ContextMenuItem
+                data-testid="cad-selection-group-open"
+                onClick={() => navigate({ to: groupRoute })}
+              >
+                <MousePointerClick className="mr-1.5 h-3.5 w-3.5" />
+                Open
+              </ContextMenuItem>
+            </>
+          )}
           {visibility && (
             <>
               <ContextMenuSeparator />
