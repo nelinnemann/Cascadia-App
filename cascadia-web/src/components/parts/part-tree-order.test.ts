@@ -2,17 +2,17 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { describe, expect, it } from 'vitest'
-import type {
-  CadModelNode,
-  CadModelNodeBomRowPart,
-  CadModelNodeCandidate,
-} from '@cascadia/commons/vault/cad-nodes'
 import {
   buildPartTree,
   descendantNodeKeys,
   partIdentity,
   partLabel,
 } from './part-tree-order'
+import type {
+  CadModelNode,
+  CadModelNodeBomRowPart,
+  CadModelNodeCandidate,
+} from '@cascadia/commons/vault/cad-nodes'
 
 const itemPart = (
   itemNumber: string,
@@ -79,7 +79,7 @@ const uniformPipeNodes = (): Array<CadModelNode> => {
 }
 
 describe('buildPartTree', () => {
-  it('ranks resolved components first and buckets the Solid3D leaves', () => {
+  it('ranks resolved components first and groups local leaves under the assembly', () => {
     const tree = buildPartTree(
       [
         nodeOf({
@@ -105,10 +105,11 @@ describe('buildPartTree', () => {
       { hasItemCandidates: true },
     )
 
-    // The two local-only assemblies are gone: their solids are one bucket now.
+    // The resolved component is the structural row; the two local-only
+    // assembly layers disappear and all their solids go to one root bucket.
     expect(tree.roots.map((root) => root.label)).toEqual([
       'ASSY',
-      'Local solids (2)',
+      'Local parts (2)',
     ])
     expect(tree.roots[0]!.children.map((child) => child.label)).toEqual([
       '10271',
@@ -156,19 +157,21 @@ describe('buildPartTree', () => {
       }),
     ]
 
-    // 10271: no item candidates, so the virtual parts are the components.
-    expect(
-      buildPartTree(nodes, { hasItemCandidates: false }).roots.map(
-        (root) => root.label,
-      ),
-    ).toEqual(['V', 'L'])
+    // Resolved parts sort first and then by part number; V has no resolved
+    // part number, so L (X-1) comes first. What changes is the count: without
+    // candidates the virtual part is the component.
+    const withoutCandidates = buildPartTree(nodes, {
+      hasItemCandidates: false,
+    })
+    expect(withoutCandidates.roots.map((root) => root.label)).toEqual([
+      'L',
+      'V',
+    ])
+    expect(withoutCandidates.roots[1]!.resolvedCount).toBe(1)
 
-    // With items to resolve against, only the real match ranks as a component.
-    expect(
-      buildPartTree(nodes, { hasItemCandidates: true }).roots.map(
-        (root) => root.label,
-      ),
-    ).toEqual(['L', 'V'])
+    const withCandidates = buildPartTree(nodes, { hasItemCandidates: true })
+    expect(withCandidates.roots.map((root) => root.label)).toEqual(['L', 'V'])
+    expect(withCandidates.roots[1]!.resolvedCount).toBe(0)
   })
 
   it('keeps a Solid3D leaf that resolved to a virtual part out of the bucket', () => {
@@ -191,7 +194,7 @@ describe('buildPartTree', () => {
     ])
   })
 
-  it('adds no bucket to a model without Solid3D leaves', () => {
+  it('puts an unmatched non-solid leaf in the Local parts bucket too', () => {
     const tree = buildPartTree(
       [
         nodeOf({
@@ -209,24 +212,77 @@ describe('buildPartTree', () => {
       ],
       { hasItemCandidates: true },
     )
-    expect(tree.roots.map((root) => root.label)).toEqual(['ROOT'])
+    expect(tree.roots.map((root) => root.label)).toEqual([
+      'ROOT',
+      'Local parts (1)',
+    ])
     expect(tree.roots[0]!.children.map((child) => child.label)).toEqual([
       '10271',
-      'THING',
     ])
-    expect(tree.roots.some((root) => root.synthetic)).toBe(false)
+    const bucket = tree.roots[1]!
+    expect(bucket.synthetic).toBe(true)
+    expect(bucket.children[0]!.node?.nodeKey).toBe('THING')
   })
 
-  it('is stable: equal ranks keep the order the converter wrote', () => {
-    const tree = buildPartTree(
-      [
-        nodeOf({ nodeKey: 'B', name: 'B' }),
-        nodeOf({ nodeKey: 'A', name: 'A' }),
-        nodeOf({ nodeKey: 'C', name: 'C' }),
-      ],
-      { hasItemCandidates: true },
-    )
-    expect(tree.roots.map((root) => root.label)).toEqual(['B', 'A', 'C'])
+  it('orders xref groups by part number and Local parts by line/quantity/node key', () => {
+    const line1b = virtualPart('Line one', {
+      number: '1',
+      quantity: '1',
+      class: 'local',
+    })
+    const line1a = virtualPart('Line one', {
+      number: '1',
+      quantity: '2',
+      class: 'local',
+    })
+    const line2 = virtualPart('Line two', {
+      number: '2',
+      quantity: '1',
+      class: 'local',
+    })
+    const nodes = [
+      // Deliberately scrambled: the tree must not depend on manifest order.
+      chainNode('300/Solid3D#A', ['300', 'Solid3D#A'], null, 'unmatched'),
+      chainNode('300/200/Solid3D#N2', ['300', '200', 'Solid3D#N2'], null, 'unmatched'),
+      chainNode('300/Solid3D#LINE2', ['300', 'Solid3D#LINE2'], line2),
+      chainNode('100/Solid3D#L', ['100', 'Solid3D#L'], null, 'unmatched'),
+      chainNode('300/Solid3D#LINE1B', ['300', 'Solid3D#LINE1B'], line1b),
+      nodeOf({ nodeKey: 'Solid3D#ROOT', name: 'Solid3D#ROOT', path: [] }),
+      chainNode('300/200/Solid3D#N1', ['300', '200', 'Solid3D#N1'], null, 'unmatched'),
+      chainNode('300/Solid3D#LINE1', ['300', 'Solid3D#LINE1'], line1a),
+    ]
+
+    const tree = buildPartTree(nodes, {
+      hasItemCandidates: true,
+      candidateItemNumbers: ['300', '200', '100'],
+    })
+
+    // (a) xref/assembly rows first, (b) by resolved part number; (c) the
+    // single root Local parts leaf is last.
+    expect(tree.roots.map((root) => root.label)).toEqual([
+      '100',
+      '300',
+      'Local parts (8)',
+    ])
+    const xref300 = tree.roots[1]!
+    // Nested xref 200 stays under its xref node; its local leaf went to the
+    // one root bucket, so the nested group is structural but empty.
+    expect(xref300.children.map((child) => child.label)).toEqual(['200'])
+
+    // (c) local parts: BOM line, quantity, then node key as the final tiebreak.
+    const bucket = tree.roots[2]!
+    expect(
+      bucket.children.map((child) => child.node?.nodeKey),
+    ).toEqual([
+      '300/Solid3D#LINE1B',
+      '300/Solid3D#LINE1',
+      '300/Solid3D#LINE2',
+      '100/Solid3D#L',
+      '300/200/Solid3D#N1',
+      '300/200/Solid3D#N2',
+      '300/Solid3D#A',
+      'Solid3D#ROOT',
+    ])
   })
 })
 
@@ -294,18 +350,25 @@ describe('buildPartTree uniform-chain merge', () => {
     ]
     const tree = buildPartTree(nodes, { hasItemCandidates: false })
 
-    expect(tree.roots).toHaveLength(1)
+    // The unmatched leaf is a local part and leaves the mixed chain; the two
+    // named rows keep the converter's grouping under *U32.
+    expect(tree.roots.map((root) => root.label)).toEqual([
+      '*U32',
+      'Local parts (1)',
+    ])
     const root = tree.roots[0]!
-    expect(root.label).toBe('*U32')
     expect(root.merged).toBeUndefined()
     expect(root.technicalPath).toBeUndefined()
-    expect(root.partCount).toBe(3)
+    expect(root.partCount).toBe(2)
 
     const inner = root.children[0]!
     expect(inner.label).toBe('Solid3D#2455')
-    expect(inner.children).toHaveLength(3)
+    expect(inner.children).toHaveLength(2)
     expect(tree.byId.get(['*U32', 'Solid3D#2455'].join('\u0001'))).toBe(inner)
     expect(tree.byKey.get('*U32/Solid3D#2455')?.node).not.toBeNull()
+    expect(tree.byKey.get('*U32/Solid3D#2455#3')?.parentId).toBe(
+      tree.roots[1]!.id,
+    )
   })
 
   it('does not rename a single-level grouping row (XREF groups stay as they are)', () => {
@@ -396,7 +459,7 @@ describe('buildPartTree uniform-chain merge', () => {
     expect(tree.roots[1]!.children[0]!.label).toBe('Solid3D#5CAD')
   })
 
-  it('leaves the synthetic Local solids bucket alone', () => {
+  it('leaves the synthetic Local parts bucket alone', () => {
     const nodes = [
       ...uniformPipeNodes(),
       nodeOf({
@@ -416,7 +479,7 @@ describe('buildPartTree uniform-chain merge', () => {
 
     expect(tree.roots.map((root) => root.label)).toEqual([
       'ISO 657-SQ PIPE',
-      'Local solids (2)',
+      'Local parts (2)',
     ])
     const bucket = tree.roots[1]!
     expect(bucket.synthetic).toBe(true)
@@ -496,17 +559,19 @@ describe('buildPartTree uniform-chain merge', () => {
     ]
     const tree = buildPartTree(nodes, { hasItemCandidates: false })
     expect(tree.roots.map((root) => root.label)).toEqual([
-      'ISO 657-SQ PIPE',
       'ISO 657-RECT PIPE',
+      'ISO 657-SQ PIPE',
     ])
     expect(tree.roots.every((root) => root.merged === true)).toBe(true)
   })
 })
 
 describe('display names from the drawing BOM snapshot', () => {
-  it('labels a merged row with the row-derived designation', () => {
+  it('keeps the row-derived designation on local parts in the bucket', () => {
     // Two occurrences of one BOM line: the CAD's generic line name is the raw
     // row name, the part label is the designation derived from Size/Length.
+    // A connector `class:"local"` row is a local part, so it lives in the
+    // Local parts bucket; its displayed label still comes from the BOM row.
     const part = virtualPart('ISO 657-SQ PIPE', {
       number: '6',
       quantity: '2',
@@ -518,12 +583,12 @@ describe('display names from the drawing BOM snapshot', () => {
       chainNode(`*U32/Solid3D#2455${suffix}`, ['*U32', 'Solid3D#2455'], part),
     )
     const tree = buildPartTree(nodes, { hasItemCandidates: false })
-    const row = tree.roots[0]!
-    expect(row.label).toBe('SHS80x80x4-L3500')
-    expect(row.merged).toBe(true)
+    expect(tree.roots.map((root) => root.label)).toEqual(['Local parts (2)'])
+    const leaf = tree.byKey.get('*U32/Solid3D#2455')!
+    expect(partLabel(leaf.node!.part!)).toBe('SHS80x80x4-L3500')
     // The raw BOM name and the derived label are both searchable.
-    expect(row.matchText).toContain('shs80x80x4-l3500')
-    expect(row.matchText).toContain('iso 657-sq pipe')
+    expect(leaf.matchText).toContain('shs80x80x4-l3500')
+    expect(leaf.matchText).toContain('iso 657-sq pipe')
     expect(partLabel(part)).toBe('SHS80x80x4-L3500')
   })
 
@@ -600,7 +665,7 @@ describe('descendantNodeKeys', () => {
     expect(descendantNodeKeys(row.children[0]!)).toEqual([nodes[0]!.nodeKey])
   })
 
-  it('includes the local solids a bucket wraps', () => {
+  it('includes the local parts a bucket wraps', () => {
     const tree = buildPartTree(
       [
         nodeOf({
@@ -646,7 +711,7 @@ describe('partIdentity / partLabel', () => {
   it('labels a virtual part by name and a PLM part by number and name', () => {
     const bom = virtualPart('ISO 657-SQ PIPE', { rowKey: 'r5' })
     const plm = itemPart('10271', 'Stativ f. 3MW rev2 Cyklon')
-    expect(partLabel(bom!)).toBe('ISO 657-SQ PIPE')
-    expect(partLabel(plm!)).toBe('10271 Stativ f. 3MW rev2 Cyklon')
+    expect(partLabel(bom)).toBe('ISO 657-SQ PIPE')
+    expect(partLabel(plm)).toBe('10271 Stativ f. 3MW rev2 Cyklon')
   })
 })

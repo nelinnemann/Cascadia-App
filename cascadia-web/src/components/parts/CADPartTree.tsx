@@ -13,10 +13,10 @@ import {
   Search,
   X,
 } from 'lucide-react'
+import { bomRowLabel, isBomRowPart } from './cad-node-part'
+import { buildPartTree, descendantNodeKeys } from './part-tree-order'
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
 import type { CADSelectionState } from './useCADSelectionState'
-import { isBomRowPart, bomRowLabel } from './cad-node-part'
-import { buildPartTree, descendantNodeKeys } from './part-tree-order'
 import type { PartTreeItem } from './part-tree-order'
 import { Button } from '@/components/ui'
 
@@ -37,8 +37,8 @@ import { Button } from '@/components/ui'
  * the selected leaf's ancestors and scrolls it into view.
  *
  * The tree starts fully collapsed: a native DWG's structure runs to hundreds of
- * rows, and the ranked first level (the resolved component groups, then the
- * "Local solids" bucket) is the overview worth opening on.
+ * rows, and the deterministic first level (assemblies/XREFs, then the
+ * "Local parts" bucket) is the overview worth opening on.
  */
 /** What the tree can do to the model's per-part visibility. */
 export interface CADPartTreeVisibility {
@@ -63,8 +63,14 @@ export function CADPartTree({
   const nodes = selection.nodes
   const hasItemCandidates = selection.candidates.length > 0
   const tree = useMemo(
-    () => buildPartTree(nodes, { hasItemCandidates }),
-    [nodes, hasItemCandidates],
+    () =>
+      buildPartTree(nodes, {
+        hasItemCandidates,
+        candidateItemNumbers: selection.candidates.map(
+          (candidate) => candidate.itemNumber,
+        ),
+      }),
+    [nodes, hasItemCandidates, selection.candidates],
   )
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
@@ -159,7 +165,7 @@ export function CADPartTree({
   }
 
   const collapseAll = (): void => {
-    // Fully collapsed: the ranked first level of roots is the overview.
+    // Fully collapsed: the deterministic first level of roots is the overview.
     setExpanded(new Set())
   }
 
