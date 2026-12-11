@@ -115,3 +115,48 @@ culled vs two-sided renders match to 6 px for LooseFlange and 21 px for Collar (
 rasterisation). Tee 3,315 tris/102,080 mm3 and U-bolt 25,302 mm3 unchanged.
 
 Patch: `vendor/acadrust-0.6.9-signed-surface-normals.patch` (applies on top of patches 1-3).
+
+
+### 5. Face loop / coedge chains truncated at a fixed cap (0.1.4, 2026-12-11)
+
+The topology walkers carried hard caps that silently truncated valid chains:
+`face_loops` stopped after 64 loops per face, and `loop_polyline` /
+`spline_face_parameters` after 256 coedges per loop. A perforated plate's planar
+face can carry more trim loops than that (63 holes plus the outer boundary), and
+the outer boundary is not guaranteed to be first in the chain. When the cap cut
+the outer loop, earcut received holes without their outer ring: it emitted only
+62 / 341 triangles instead of ~4,000, so the whole flat face disappeared from
+the mesh (a single-sided viewer then culls it), the shell stayed open, and
+`orient_closed_shell` could not vote it back outward. This is the reported
+`10272.dwg` defect on `Sideplade Bund f. 3MW` (handle B9B1, exported a negative
+signed volume of -80.99e6 mm3) and `Sideplade Top Gear` (handle 74B, 8,151 open
+welded edges: the flat faces were simply missing).
+
+The walks now follow the complete chain and stop only on a null link or a
+repeated pointer (cycle), so no legal topology is truncated:
+
+* `face_loops`: `guard < 64` -> cycle-detected walk over the loop chain.
+* `loop_polyline`: `guard < 256` -> cycle-detected walk over the coedge chain.
+* `spline_face_parameters`: same coedge cap -> cycle-detected walk.
+
+Effect on `10272.dwg` (tolerance 0.5, GLB node extras handle), before -> after:
+
+| body | triangles | signed volume (mm3) | open welded edges |
+|---|---|---|---|
+| B9B1 Sideplade Bund f. 3MW | 10,380 -> 14,557 | -80,992,235 -> +7,508,691 | 4,000 -> 31 |
+| 74B Sideplade Top Gear | 9,027 -> 17,451 | +4,001,942 -> +4,995,271 | 8,151 -> 19 |
+| 10D21 Sideplade Top Chock (same plate, duplicated) | 18,022 -> 18,987 | +3,803,494 -> +5,037,783 | 934 -> 23 |
+
+The two large face loops of each plate are ~4.07 mm apart (the parts are formed
+sheet bodies; the 24 mm bbox includes the edge flanges), so the signed volume now
+equals big-face area x sheet separation: 74B 1,225,549 mm2 x 4.07 mm = 4.99e6,
+B9B1 1,848,053 mm2 x 4.07 mm = 7.52e6. The remaining 82 mesh leaves of the
+drawing are unchanged in triangle count; the tee regression fixture is still
+3,315 triangles / 3 open edges / 102.08 cm3.
+
+Patch: `vendor/acadrust-0.6.9-face-loop-chain.patch` (applies on top of patches
+1-4; `src/render/tess.rs` only), SHA-256
+`2D887583B9BC14559ECE682239A507210A6F71B3D95434C945E70E000B5C38EC`.
+Regression: `cascadia-workers-dwg/scripts/check-regressions.sh` pins the patch
+digest and, with `PLATE_FIXTURE_DWG=10272.dwg`, asserts the per-handle triangle
+counts, signed-volume sign/size and open-edge limits of the three plates.

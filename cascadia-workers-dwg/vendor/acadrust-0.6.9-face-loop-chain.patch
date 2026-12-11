@@ -1,0 +1,93 @@
+diff --git a/cascadia-workers-dwg/vendor/acadrust/src/render/tess.rs b/cascadia-workers-dwg/vendor/acadrust/src/render/tess.rs
+index a2b39139..dc80dda8 100644
+--- a/cascadia-workers-dwg/vendor/acadrust/src/render/tess.rs
++++ b/cascadia-workers-dwg/vendor/acadrust/src/render/tess.rs
+@@ -8,7 +8,7 @@
+ //! the bilinear sagitta is inside the tolerance, and neighboring cells share
+ //! their corner parameters so the patch does not crack.
+ 
+-use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
+ use std::f64::consts::{PI, TAU};
+ 
+ use crate::entities::acis::{
+@@ -920,10 +920,19 @@ fn face_loops(
+     document: &SatDocument,
+     face: &SatFace<'_>,
+ ) -> Vec<crate::entities::acis::SatPointer> {
++    // Walk the complete loop chain: a face can carry far more trim loops than
++    // any fixed cap suggests (a perforated plate has one loop per hole plus the
++    // outer boundary), and the outer boundary is not guaranteed to come first.
++    // A truncated chain hands earcut holes without their outer ring, so it
++    // triangulates almost nothing and the whole planar face goes missing. Only
++    // a null link or a corrupted cycle ends the walk.
+     let mut loops = Vec::new();
++    let mut seen = HashSet::new();
+     let mut cursor = face.first_loop();
+-    let mut guard = 0;
+-    while !cursor.is_null() && guard < 64 {
++    while !cursor.is_null() {
++        if !seen.insert(cursor) {
++            break;
++        }
+         loops.push(cursor);
+         let Some(record) = document.resolve(cursor) else {
+             break;
+@@ -932,7 +941,6 @@ fn face_loops(
+             break;
+         };
+         cursor = loop_.next_loop();
+-        guard += 1;
+     }
+     loops
+ }
+@@ -951,8 +959,15 @@ fn loop_polyline(
+     let start = loop_.first_coedge();
+     let mut cursor = start;
+     let mut points = Vec::new();
+-    let mut guard = 0;
+-    while !cursor.is_null() && guard < 256 {
++    // A trimmed loop can have more coedges than any fixed cap (a dense sampled
++    // outline is one coedge per model edge); walking only the first few loses
++    // the rest of the boundary and leaves the face open. Cycle-detected walk,
++    // no count cap: a repeated coedge or the start pointer closes the loop.
++    let mut seen = HashSet::new();
++    while !cursor.is_null() {
++        if !seen.insert(cursor) {
++            break;
++        }
+         let Some(record) = document.resolve(cursor) else {
+             break;
+         };
+@@ -978,7 +993,6 @@ fn loop_polyline(
+         if cursor == start {
+             break;
+         }
+-        guard += 1;
+     }
+     if points.len() >= 2 && (points[0] - *points.last().unwrap()).length_squared() <= 1e-16 {
+         points.pop();
+@@ -1065,8 +1079,13 @@ fn spline_face_parameters(
+         let start = loop_.first_coedge();
+         let mut cursor = start;
+         let mut segments: Vec<(Vec<(f64, f64)>, Vec<Vector3>, bool)> = Vec::new();
+-        let mut guard = 0;
+-        while !cursor.is_null() && guard < 256 {
++        // No fixed coedge cap: a dense sampled outline is one coedge per model
++        // edge, and truncating the loop makes the p-curve ring non-closing.
++        let mut seen = HashSet::new();
++        while !cursor.is_null() {
++            if !seen.insert(cursor) {
++                break;
++            }
+             let coedge_record = document.resolve(cursor)?;
+             let coedge = SatCoedge::from_record(coedge_record)?;
+             let edge_index = coedge.edge().index()?;
+@@ -1092,7 +1111,6 @@ fn spline_face_parameters(
+             if cursor == start {
+                 break;
+             }
+-            guard += 1;
+         }
+         // P-curves are stored in edge direction by some writers and in
+         // coedge direction by others, so their order comes from continuity

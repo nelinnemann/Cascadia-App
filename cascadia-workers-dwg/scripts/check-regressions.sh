@@ -2,18 +2,24 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2026 Cascadia PLM LLC
 #
-# Regression checks for the two validated native-DWG converter fixes:
+# Regression checks for the validated native-DWG converter fixes:
 #  1. vendored+patched acadrust 0.6.9: a DN80x50 tee tessellates as a tee
 #     (~3315 triangles, <=3 open boundary edges); the tree is otherwise the
 #     upstream 0.6.9 crate with only src/render/tess.rs patched.
 #  2. the structure path copies the DWG layer table into each leaf's scratch
 #     document, so ByLayer colours resolve (STD_PARTS_THREAD_ZONE = #00BFFF,
 #     layer 0 = #DFDFDF) instead of white.
+#  3. the ACIS face/coedge walks follow the complete trim loop chain (no fixed
+#     64/256 cap): a perforated plate face keeps its outer boundary and earcut
+#     fills it, so 10272.dwg's formed side plates export closed, outward-facing
+#     sheets (handles B9B1 and 74B; 10D21 is the same plate duplicated) instead
+#     of missing flat faces / an inverted shell.
 #
 # Usage:
 #   TEE_FIXTURE_DWG=/path/tee.dwg CONVERTER_IMAGE=cascadia-dwg-converter:local \
 #     ./check-regressions.sh
 #   TEE_FIXTURE_DWG=... CONVERTER_BIN=/path/cascadia-dwg-converter ./check-regressions.sh
+#   ... PLATE_FIXTURE_DWG=/path/10272.dwg  # optional perforated-plate case
 #   ... PARTS_DIR=/path/to/parts        # optional blast-radius printout (13 DWGs)
 #
 # The customer DWG fixtures are NOT committed; pass their paths in (or copy the
@@ -45,11 +51,18 @@ torus_patch_sha=$(sed 's/\r$//' "$PKG/vendor/acadrust-0.6.9-torus-half-band.patc
 grep -q 'let loop_sign' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has the torus loop-sign rule"
 grep -q 'half_turn' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has the half-turn rule"
 grep -q 'Trimmed torus half-band emitted on the mirrored half' "$PKG/vendor/acadrust/PATCHES.md"; check $? "PATCHES.md records the torus half-band fix"
-grep -q '^version = "0.1.3"' "$PKG/Cargo.toml"; check $? "converter version is 0.1.3"
+grep -q '^version = "0.1.4"' "$PKG/Cargo.toml"; check $? "converter version is 0.1.4"
 grep -q 'minor_radius() < 0.0' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs restores the torus minor sign"
 grep -q 'cos_half < 0.0' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs flips reversed cones"
 signed_patch_sha=$(sed 's/\r$//' "$PKG/vendor/acadrust-0.6.9-signed-surface-normals.patch" | sha256sum | cut -d' ' -f1 | tr 'a-f' 'A-F')
 [ -n "$signed_patch_sha" ]; check $? "signed-surface patch present ($signed_patch_sha)"
+face_loop_patch_sha=$(sed 's/\r$//' "$PKG/vendor/acadrust-0.6.9-face-loop-chain.patch" | sha256sum | cut -d' ' -f1 | tr 'a-f' 'A-F')
+FACE_LOOP_PATCH_SHA_EXPECTED=2D887583B9BC14559ECE682239A507210A6F71B3D95434C945E70E000B5C38EC
+[ "$face_loop_patch_sha" = "$FACE_LOOP_PATCH_SHA_EXPECTED" ]; check $? "face-loop patch sha256 matches ($face_loop_patch_sha)"
+grep -q 'corrupted cycle ends the walk' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs walks the complete face loop chain"
+grep -q 'Cycle-detected walk' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs walks the complete coedge chain"
+! grep -q 'guard < 64' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has no 64-loop cap"
+! grep -q 'guard < 256' "$PKG/vendor/acadrust/src/render/tess.rs"; check $? "vendor tess.rs has no 256-coedge cap"
 grep -q '^\[patch.crates-io\]' "$PKG/Cargo.toml"; check $? "Cargo.toml has [patch.crates-io]"
 grep -A2 'name = "acadrust"' "$PKG/Cargo.lock" | grep -q 'source ='; [ $? -ne 0 ]; check $? "Cargo.lock acadrust is a path dependency"
 grep -q 'scratch.layers = document.layers.clone();' "$PKG/src/structure.rs"; check $? "structure.rs copies the layer table"
@@ -174,6 +187,165 @@ if layer0 is not None and layer0['baseColorFactor']:
 sys.exit(1 if failures else 0)
 PY
 check $? "tee geometry + layer colours"
+
+# ---- optional plate case: perforated side plates must keep their flat faces ----
+# 10272.dwg's formed side plates (BOM rows "Sideplade Bund f. 3MW" = B9B1 and
+# "Sideplade Top Gear" = 74B; 10D21 is the same plate duplicated) have a planar
+# face with 63 holes + the outer boundary, so their trim-loop chain is longer
+# than the fixed 64-loop cap the tessellator used to have. Before the fix the
+# outer loop was dropped, earcut emitted 62/341 triangles instead of ~4000, the
+# big faces went missing (74B: 9027 tris, 8151 open edges) and B9B1 even
+# exported a negative signed volume (-80.99e6 mm3). After the fix each plate is
+# a closed-ish, outward-facing sheet: positive signed volume and the large flat
+# faces present. Ranges are +/- a few percent around the measured values at
+# tolerance 0.5 so unrelated tessellator changes do not silently retire the case.
+if [ -n "${PLATE_FIXTURE_DWG:-}" ]; then
+  mkdir -p "$OUT/plate"; chmod 777 "$OUT/plate"
+  if convert "$PLATE_FIXTURE_DWG" "$OUT/plate"; then
+    python3 - "$OUT/plate" <<'PY'
+import json, struct, sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+glb = next(out.glob('*.glb'), None)
+if glb is None:
+    print('FAIL no plate GLB'); sys.exit(1)
+data = glb.read_bytes()
+json_length = struct.unpack_from('<I', data, 12)[0]
+doc = json.loads(data[20:20 + json_length].decode('utf-8'))
+bin_start = None
+walk = 12
+while walk + 8 <= len(data):
+    clen, ctype = struct.unpack_from('<II', data, walk)
+    if ctype == 0x004E4942:  # 'BIN\0'
+        bin_start = walk + 8
+        break
+    walk += 8 + clen
+if bin_start is None:
+    print('FAIL no plate BIN chunk'); sys.exit(1)
+
+COMPONENT = {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
+NCOMP = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
+
+
+def accessor(index):
+    acc = doc['accessors'][index]
+    view = doc['bufferViews'][acc['bufferView']]
+    fmt, size = COMPONENT[acc['componentType']]
+    n = NCOMP[acc['type']]
+    base = bin_start + view.get('byteOffset', 0) + acc.get('byteOffset', 0)
+    stride = view.get('byteStride') or n * size
+    return [struct.unpack_from('<' + fmt * n, data, base + i * stride) for i in range(acc['count'])]
+
+
+def node_matrix(node):
+    if 'matrix' in node:
+        m = node['matrix']
+        return [[m[c * 4 + r] for c in range(4)] for r in range(4)]
+    t = node.get('translation', [0, 0, 0])
+    x, y, z, w = node.get('rotation', [0, 0, 0, 1])
+    s = node.get('scale', [1, 1, 1])
+    rm = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+    return [[rm[0][0] * s[0], rm[0][1] * s[1], rm[0][2] * s[2], t[0]],
+            [rm[1][0] * s[0], rm[1][1] * s[1], rm[1][2] * s[2], t[1]],
+            [rm[2][0] * s[0], rm[2][1] * s[1], rm[2][2] * s[2], t[2]],
+            [0, 0, 0, 1]]
+
+
+def mul(a, b):
+    return [[sum(a[r][k] * b[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
+
+
+def apply(m, p):
+    return (m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3],
+            m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3],
+            m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3])
+
+
+def metrics(pos, idx):
+    weld, widx = {}, []
+    for p in pos:
+        key = (round(p[0], 3), round(p[1], 3), round(p[2], 3))
+        if key not in weld:
+            weld[key] = len(weld)
+        widx.append(weld[key])
+    edges = {}
+    volume6 = 0.0
+    tris = len(idx) // 3
+    for t in range(tris):
+        ia, ib, ic = idx[3 * t], idx[3 * t + 1], idx[3 * t + 2]
+        a, b, c = pos[ia], pos[ib], pos[ic]
+        for u, v in ((widx[ia], widx[ib]), (widx[ib], widx[ic]), (widx[ic], widx[ia])):
+            key = (u, v) if u < v else (v, u)
+            edges[key] = edges.get(key, 0) + 1
+        volume6 += (a[0] * (b[1] * c[2] - b[2] * c[1])
+                    + a[1] * (b[2] * c[0] - b[0] * c[2])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
+    return {'tris': tris,
+            'volume': volume6 / 6.0,
+            'open': sum(1 for count in edges.values() if count == 1)}
+
+
+bodies = {}
+total_triangles = 0
+
+
+def visit(nodes, parent):
+    global total_triangles
+    for index in nodes:
+        node = doc['nodes'][index]
+        world = mul(parent, node_matrix(node))
+        if 'mesh' in node:
+            pos, idx = [], []
+            for primitive in doc['meshes'][node['mesh']]['primitives']:
+                base = len(pos)
+                pos.extend(apply(world, point) for point in accessor(primitive['attributes']['POSITION']))
+                if 'indices' in primitive:
+                    idx.extend(item[0] + base for item in accessor(primitive['indices']))
+                else:
+                    idx.extend(range(base, base + len(pos)))
+            total_triangles += len(idx) // 3
+            extras = node.get('extras') or {}
+            handle = (extras.get('handle') or '').upper()
+            if handle:
+                bodies[handle] = metrics(pos, idx)
+        if 'children' in node:
+            visit(node['children'], world)
+
+
+visit(doc['scenes'][doc.get('scene', 0)]['nodes'],
+      [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+failures = 0
+expected = {
+    'B9B1': ('Sideplade Bund f. 3MW', (14000, 15200), (7.0e6, 8.0e6), 64),
+    '74B': ('Sideplade Top Gear', (16800, 18100), (4.7e6, 5.3e6), 64),
+    '10D21': ('Sideplade Top Chock (same plate, duplicated)', (18300, 19700), (4.7e6, 5.3e6), 64),
+}
+for handle, (name, tris_range, volume_range, open_limit) in expected.items():
+    measured = bodies.get(handle)
+    if measured is None:
+        print(f'FAIL plate {name} ({handle}) missing from GLB'); failures += 1
+        continue
+    print(f"INFO plate {name} ({handle}) triangles={measured['tris']} "
+          f"signed_volume={measured['volume']:.0f} mm3 open_edges={measured['open']}")
+    if measured['volume'] <= 0:
+        print(f'FAIL plate {name} signed volume {measured["volume"]:.0f} is not positive'); failures += 1
+    elif not (tris_range[0] <= measured['tris'] <= tris_range[1]
+              and volume_range[0] <= measured['volume'] <= volume_range[1]
+              and measured['open'] <= open_limit):
+        print(f'FAIL plate {name} outside the expected triangle/volume/open-edge range'); failures += 1
+print(f'INFO plate drawing total triangles={total_triangles} (fix before=92075 after=105641)')
+if not (105000 <= total_triangles <= 106200):
+    print(f'FAIL plate drawing total triangles {total_triangles}, expected 105000..106200'); failures += 1
+sys.exit(1 if failures else 0)
+PY
+    check $? "plate faces closed, outward and fully triangulated"
+  else
+    note "FAIL plate fixture conversion"; fail=1
+  fi
+fi
 
 # ---- optional PN-010328 check: ByLayer thread-zone colour must be #00BFFF ----
 if [ -n "${PN_FIXTURE_DWG:-}" ]; then
