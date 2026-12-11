@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
+import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import type { Part } from '@cascadia/commons/items/types/part'
@@ -36,6 +37,32 @@ function PartDetailPage() {
   const { id } = Route.useParams()
   const { data: part } = useQuery(entityQuery<Part>('parts', id, 'part'))
   const search = Route.useSearch()
+
+  // A design-local usage copy is a reference, not a second source of truth: its
+  // files and revisions belong to the definition at the end of the usage_of
+  // chain. Opening the copy by id (a BOM/tree link, a search hit, a bookmarked
+  // URL) resolves to that definition instead of showing a duplicate part page.
+  // The owner's page already carries the "used by" contexts. A missing parent
+  // (orphan copy) falls through to the old page so existing bad data stays
+  // inspectable until it is repaired.
+  const copyOfId = part?.usageOf
+  const definitionQuery = useQuery({
+    ...entityQuery<Part>('parts', copyOfId ?? '', 'part'),
+    enabled: Boolean(copyOfId),
+    retry: false,
+  })
+  useEffect(() => {
+    const definitionId = definitionQuery.data?.id
+    if (!copyOfId || !definitionId) return
+    navigate({
+      to: '/parts/$id',
+      params: { id: definitionId },
+      // The copy's branch/tag/commit are its design's context, not necessarily
+      // the definition's; only the tab travels with the redirect.
+      search: { tab: search.tab },
+      replace: true,
+    })
+  }, [copyOfId, definitionQuery.data?.id, navigate, search.tab])
 
   const save = useResourceMutation({
     mutationFn: (updated: Part) =>
@@ -90,6 +117,10 @@ function PartDetailPage() {
   })
 
   if (!part) return null
+
+  // Wait for the owner lookup (or a definitive 404) before painting the copy
+  // page; the effect above replaces the URL with the definition's.
+  if (copyOfId && !definitionQuery.data && !definitionQuery.isError) return null
 
   const handleSave = async (updatedPart: Part) => {
     if (!part.id) return
