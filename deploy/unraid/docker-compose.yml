@@ -95,6 +95,9 @@ services:
       FILE_STORAGE_PATH: /app/storage/files
       CAD_CONVERTER: ${CAD_CONVERTER:-node}
       CAD_DWG_CONVERTER: ${CAD_DWG_CONVERTER:-acadrust}
+      # Load every xref level a component needs (converter max 4) so a pulled-in
+      # assembly's nested parts have geometry in the viewer, not just tree rows.
+      CAD_DWG_XREF_DEPTH: ${CAD_DWG_XREF_DEPTH:-4}
       RABBITMQ_URL: ${RABBITMQ_URL:-}
     ports:
       - '${APP_BIND:-0.0.0.0}:${APP_PORT:-3000}:3000'
@@ -193,6 +196,9 @@ services:
       JOB_TIMEOUT: ${JOB_TIMEOUT:-300000}
       CAD_CONVERTER: ${CAD_CONVERTER:-node}
       CAD_DWG_CONVERTER: ${CAD_DWG_CONVERTER:-acadrust}
+      # Load every xref level a component needs (converter max 4) so a pulled-in
+      # assembly's nested parts have geometry in the viewer, not just tree rows.
+      CAD_DWG_XREF_DEPTH: ${CAD_DWG_XREF_DEPTH:-4}
       OCCT_CONVERT_TIMEOUT_MS: ${OCCT_CONVERT_TIMEOUT_MS:-}
       OCCT_MAX_RSS_MB: ${OCCT_MAX_RSS_MB:-}
       CAD_CONVERT_MAX_STEP_MB: ${CAD_CONVERT_MAX_STEP_MB:-}

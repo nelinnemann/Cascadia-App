@@ -522,9 +522,19 @@ async function assertMemoryAvailable(plan: ConversionPlan): Promise<void> {
 
 const DWG_XREF_DEPTH_ENV_VAR = 'CAD_DWG_XREF_DEPTH'
 
+/**
+ * How many xref levels the native DWG converter loads.
+ *
+ * The default used to be 1, which is enough for a drawing whose components
+ * carry their own geometry but not for one whose component content is itself
+ * xrefs (a pulled-in assembly such as 10290: its six children live inside
+ * 10290.dwg). Those components then appear in the node tree with no meshes, so
+ * the viewer shows the part tree but not its geometry. 4 is the converter's
+ * maximum and covers the PDM assemblies seen so far.
+ */
 function xrefDepthFromEnv(): number {
-  const raw = Number.parseInt(process.env[DWG_XREF_DEPTH_ENV_VAR] ?? '1', 10)
-  if (!Number.isFinite(raw)) return 1
+  const raw = Number.parseInt(process.env[DWG_XREF_DEPTH_ENV_VAR] ?? '4', 10)
+  if (!Number.isFinite(raw)) return 4
   return Math.min(4, Math.max(1, raw))
 }
 

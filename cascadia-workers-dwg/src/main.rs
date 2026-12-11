@@ -205,7 +205,16 @@ fn parse_args() -> Result<Args, String> {
             }
             "--xref-map" => {
                 let value = args.next().ok_or("--xref-map needs a JSON file")?;
-                xref = xref::XrefPlan::load(Path::new(&value))?;
+                let loaded = xref::XrefPlan::load(Path::new(&value))?;
+                // Only the map (and an optional root from the file) come from the
+                // JSON. Assigning the whole plan back reset every option already
+                // parsed before this argument - `--xref-depth` was silently
+                // overwritten to the default 1 whenever a map was supplied, which
+                // is the order the worker uses (depth, then map).
+                xref.map = loaded.map;
+                if loaded.root.is_some() {
+                    xref.root = loaded.root;
+                }
             }
             "--xref-root" => {
                 let value = args.next().ok_or("--xref-root needs a directory")?;
