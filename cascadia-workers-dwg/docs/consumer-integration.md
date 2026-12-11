@@ -43,7 +43,7 @@ For a DWG conversion (`operation === 'dwg'`), the handler:
    ```
    - `deflectionMm` comes from the request's mesh quality mapping; production DWG requests use
      `0.5` drawing units (the same value the OCCT path uses as a millimetre deflection).
-   - `depth` comes from `CAD_DWG_XREF_DEPTH` (default `1`, clamped to 1–4) or the staging result.
+   - `depth` comes from `CAD_DWG_XREF_DEPTH` (default `4`, clamped to 1–4) or the staging result.
    - `DWG_CONVERTER_PATH` defaults to `/app/dwg-converter`.
    - The child process runs with the job deadline (`JOB_TIMEOUT`, image default `300000` ms) and a
      64 MiB stdout/stderr buffer. A non-zero exit or timeout fails the job with
@@ -70,21 +70,31 @@ failures.
 ## 3. Xref staging (PDM-side, not converter-side)
 
 All external references come from the PDM; the converter never reads a network drive or the vault.
-`stageXrefs()` in the worker:
+`stageXrefs()` in the worker walks the reference tree **breadth-first**, up to
+`CAD_DWG_XREF_DEPTH` (default 4, clamped 1-4):
 
 1. Reads the item's latest `*bom.json` vault file (the connector-produced BOM snapshot; for 10272:
    8 rows / 16 entity paths / 14 xref records) and takes its `xrefs[]` records. Without a snapshot
    it falls back to the item's BOM children (`item_relationships`, type `BOM`) by item number.
-2. For each record: resolves `targetItemNumber` (or the basename number) to an item, picks that
-   item's current `.dwg` vault file, reads it through the storage adapter, verifies the snapshot
-   `sha256` (a mismatch is a logged warning; the current DWG is staged anyway), and copies it into
-   `<temp>/xrefs/` mirrored by the drawing's relative path (`COMMON-PARTS/…`; absolute Windows paths
-   become `abs/<basename>`).
-3. Writes `<temp>/xref-map.json` keyed by the xref path/basename/block name and passes it as
+2. For each record: resolves `targetItemNumber` (or the basename number) to an item, follows that
+   item's `usage_of` chain to its **owner definition** (the snapshot and drawing live with the
+   definition, not with a design-local usage copy), and picks the owner's current `.dwg` vault file.
+   Reads it through the storage adapter, verifies the snapshot `sha256` (a mismatch is a logged
+   warning; the current DWG is staged anyway), and copies it into `<temp>/xrefs/` mirrored by the
+   drawing's relative path (`COMMON-PARTS/...`; absolute Windows paths become `abs/<basename>`).
+3. Each newly staged drawing supplies its own owner snapshot for the next level, so a nested chain
+   such as `10272 -> 10290 -> 10019` is staged by its own item (`10019` is not named by 10272's
+   snapshot). Targets are deduplicated by owner item, the walk stops at the configured depth, after
+   `MAX_STAGED_XREF_FILES = 64` files (the converter's document ceiling) and
+   `MAX_NESTED_XREF_SNAPSHOTS = 24` nested snapshots. Every target is logged per level
+   (`xref stage depth=2 item=10019 file=10019.dwg staged`), including `reused`, `unresolved`,
+   `snapshot-none`, `limit` and `depth` outcomes.
+4. Writes `<temp>/xref-map.json` keyed by the xref path/basename/block name and passes it as
    `--xref-map`.
-4. Counters logged: `xrefRecords`, `xrefStaged`, `xrefUnresolved`, `xrefReadFailed`,
-   `xrefShaMismatch`, `xrefStagedBytes`. Nothing is written to the vault; the temporary directory is
-   removed by the existing job janitor.
+5. Counters logged: `xrefRecords`, `xrefRootRecords`, `xrefNestedRecords`, `xrefSnapshotReads`,
+   `xrefStaged`, `xrefReused`, `xrefUnresolved`, `xrefReadFailed`, `xrefShaMismatch`,
+   `xrefStagedBytes`, `xrefKeyConflicts`, `xrefLimitReached`, `xrefDepthLimited`, `xrefStagingMs`.
+   Nothing is written to the vault; the temporary directory is removed by the existing job janitor.
 
 ## 4. Interface the consumer depends on (do not change without the contract)
 
@@ -155,7 +165,7 @@ Run against the pinned image (the same checks the packaging verification uses):
 | ------------------------------ | ------------------------------------------------------------------------ |
 | converter process timeout      | job deadline, image default `JOB_TIMEOUT=300000` ms                      |
 | converter stdout/stderr buffer | 64 MiB in the worker `execFile` call                                     |
-| xref depth                     | default 1, `CAD_DWG_XREF_DEPTH` clamped 1–4                              |
+| xref depth                     | default 4, `CAD_DWG_XREF_DEPTH` clamped 1–4                              |
 | xref documents per conversion  | 64 (converter), shared targets reused                                    |
 | tessellation tolerance         | use `0.5` drawing units; the default is too fine for structural drawings |
 | DWG output formats             | GLB only (the API forces `glb` for DWG; no STL from this binary)         |

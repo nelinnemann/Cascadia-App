@@ -47,7 +47,7 @@ import { promisify } from 'node:util'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '@cascadia/api/db'
 import { takeFirst } from '@cascadia/api/db/take-first'
-import { items, itemRelationships } from '@cascadia/api/db/schema/items'
+import { itemRelationships, items } from '@cascadia/api/db/schema/items'
 import { vaultFiles } from '@cascadia/api/db/schema/vault'
 import { JobService } from '@cascadia/api/jobs/JobService'
 import { NonRetryableJobError } from '@cascadia/api/jobs/execution-errors'
@@ -521,24 +521,48 @@ async function assertMemoryAvailable(plan: ConversionPlan): Promise<void> {
 }
 
 const DWG_XREF_DEPTH_ENV_VAR = 'CAD_DWG_XREF_DEPTH'
+const MAX_XREF_DEPTH = 4
 
 /**
- * How many xref levels the native DWG converter loads.
+ * How many xref levels the native DWG converter loads, and how deep the staging
+ * walk downloads drawings.
  *
  * The default used to be 1, which is enough for a drawing whose components
  * carry their own geometry but not for one whose component content is itself
  * xrefs (a pulled-in assembly such as 10290: its six children live inside
  * 10290.dwg). Those components then appear in the node tree with no meshes, so
- * the viewer shows the part tree but not its geometry. 4 is the converter's
- * maximum and covers the PDM assemblies seen so far.
+ * the viewer shows the part tree but not its geometry. Depth 2 additionally
+ * needs the nested drawings to be staged: the root snapshot names 10290, but
+ * 10019 is only named by 10290's own snapshot. 4 is the converter's maximum and
+ * covers the PDM assemblies seen so far.
  */
 function xrefDepthFromEnv(): number {
-  const raw = Number.parseInt(process.env[DWG_XREF_DEPTH_ENV_VAR] ?? '4', 10)
-  if (!Number.isFinite(raw)) return 4
-  return Math.min(4, Math.max(1, raw))
+  const raw = Number.parseInt(
+    process.env[DWG_XREF_DEPTH_ENV_VAR] ?? String(MAX_XREF_DEPTH),
+    10,
+  )
+  if (!Number.isFinite(raw)) return MAX_XREF_DEPTH
+  return Math.min(MAX_XREF_DEPTH, Math.max(1, raw))
 }
 
-interface BomXrefRecord {
+/**
+ * The converter loads at most 64 documents (`cascadia-workers-dwg/src/xref.rs`),
+ * so staging more DWGs than this cannot change the GLB.
+ */
+const MAX_STAGED_XREF_FILES = 64
+
+/**
+ * Nested snapshots are one vault read and one JSON parse each. The viewer's
+ * node resolution uses the same ceiling (`MAX_NESTED_SNAPSHOTS` in
+ * `CadModelNodeService`), and a pathological drawing must not turn one
+ * conversion into hundreds of reads.
+ */
+const MAX_NESTED_XREF_SNAPSHOTS = 24
+
+/** A `usage_of` chain ends at a definition; bound a corrupt cycle. */
+const MAX_OWNER_CHAIN = 16
+
+export interface BomXrefRecord {
   path?: string
   blockName?: string
   basename?: string
@@ -551,24 +575,77 @@ interface BomSnapshot {
   sourceFileSha256?: string
 }
 
+/** Where one drawing's xref rows came from. */
+export type XrefRecordSource = 'snapshot' | 'bom-children' | 'none'
+
+export interface XrefRecordSet {
+  records: Array<BomXrefRecord>
+  source: XrefRecordSource
+  /** Non-fatal fallback failure, surfaced as a staging warning. */
+  warning?: string
+}
+
+/** What happened to one xref target, so the worker can log it per level. */
+type XrefStageStatus =
+  'staged' | 'reused' | 'unresolved' | 'snapshot-none' | 'limit' | 'depth'
+
+interface XrefStageEntry {
+  depth: number
+  itemNumber: string | null
+  itemId: string | null
+  fileName: string
+  bytes: number
+  shaMatch: boolean | null
+  status: XrefStageStatus
+}
+
 interface XrefCounters {
   [key: string]: number | undefined
   xrefDepth: number
   xrefRecords: number
+  xrefRootRecords: number
+  xrefNestedRecords: number
+  xrefSnapshotReads: number
   xrefStaged: number
+  xrefReused: number
   xrefUnresolved: number
   xrefReadFailed: number
   xrefShaMismatch: number
   xrefStagedBytes: number
+  xrefKeyConflicts: number
+  xrefLimitReached: number
+  xrefDepthLimited: number
+  xrefStagingMs: number
   xrefSnapshotSource?: number
   xrefFallbackBomChildren?: number
   xrefFallbackFailed?: number
 }
 
-interface StagedXrefs {
+export interface StagedXrefs {
   mapPath: string | null
   counters: XrefCounters
   warnings: Array<string>
+  /** One row per target handled, including the skipped/limited ones. */
+  entries: Array<XrefStageEntry>
+}
+
+/**
+ * Everything the staging walk needs from the PDM and the vault, injected so the
+ * walk itself is testable without a database.
+ */
+export interface XrefStageSource {
+  /** `<dwg>.bom.json` xref rows of one drawing item, or its BOM children. */
+  recordsFor: (itemId: string) => Promise<XrefRecordSet>
+  /** Item id for an item number (case-insensitive), or null. */
+  itemIdForNumber: (number: string) => Promise<string | null>
+  /** Root definition of an item's `usage_of` chain (the snapshot/file owner). */
+  ownerItemId: (itemId: string) => Promise<string>
+  /** Latest DWG of an item, or null. */
+  dwgForItem: (
+    itemId: string,
+  ) => Promise<{ storagePath: string; originalFileName: string } | null>
+  /** Read one vault storage path. */
+  read: (storagePath: string) => Promise<Buffer>
 }
 
 function firstRow<T>(rows: Array<T>): T | undefined {
@@ -589,79 +666,424 @@ function xrefLayoutPath(xrefPath: string, fallbackName: string): string {
   return stripped.length > 0 ? stripped : path.basename(fallbackName)
 }
 
+/** The item number an xref row points at: its BOM target or its DWG basename. */
+function xrefTargetNumber(record: BomXrefRecord): string | null {
+  const number = record.targetItemNumber?.trim()
+  if (number) return number
+  const stem = (record.basename ?? record.path ?? '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()
+    ?.replace(/\.dwg$/i, '')
+    .trim()
+  return stem ? stem : null
+}
+
 /**
  * Stage every xref the PDM knows for this drawing and write a converter map.
  *
- * The requirement is that all xrefs come from the PDM: the BOM snapshot on the
- * item names the targets, their item numbers and the expected DRAWING sha256;
- * the current DWG of each target item is copied out of the vault into a temp
- * root mirroring the drawing's relative layout. Nothing is written to the
- * vault, and a target that cannot be resolved is simply left out of the map â€”
- * the converter turns that into a placeholder node, so the job still completes.
+ * The requirement is that all xrefs come from the PDM: a drawing's BOM snapshot
+ * names its targets, their item numbers and the expected DRAWING sha256; the
+ * current DWG of each target item's **owner definition** (`usage_of` chain) is
+ * copied out of the vault into a temp root mirroring the drawing's relative
+ * layout. Every staged drawing is then asked for its own snapshot, so a nested
+ * reference (10272 -> 10290 -> 10019) is staged too, up to the configured depth.
+ * Nothing is written to the vault, and a target that cannot be resolved is
+ * simply left out of the map - the converter turns that into a placeholder
+ * node, so the job still completes.
  */
 async function stageXrefs(options: {
   itemId: string
   temporaryDir: string
   storage: { retrieve: (storagePath: string) => Promise<Buffer> }
 }): Promise<StagedXrefs> {
-  const { itemId, temporaryDir, storage } = options
+  return stageXrefsWith(createDbXrefStageSource(options.storage), {
+    itemId: options.itemId,
+    temporaryDir: options.temporaryDir,
+    depth: xrefDepthFromEnv(),
+  })
+}
+
+/**
+ * The staging walk itself: breadth-first over the xref levels.
+ *
+ * Level 1 are the root drawing's own xref rows. Every staging target supplies
+ * its own item's snapshot for the next level (the snapshot and the file live
+ * with the owner definition, not with a design-local usage copy). Files are
+ * deduplicated by owner item, keyed into one flat converter map, and bounded by
+ * depth, the converter's 64-document ceiling and the nested-snapshot ceiling.
+ */
+export async function stageXrefsWith(
+  source: XrefStageSource,
+  options: {
+    itemId: string
+    temporaryDir: string
+    depth?: number
+    maxFiles?: number
+    maxNestedSnapshots?: number
+  },
+): Promise<StagedXrefs> {
+  const depth = Math.min(
+    MAX_XREF_DEPTH,
+    Math.max(1, options.depth ?? xrefDepthFromEnv()),
+  )
+  const maxFiles = options.maxFiles ?? MAX_STAGED_XREF_FILES
+  const maxNestedSnapshots =
+    options.maxNestedSnapshots ?? MAX_NESTED_XREF_SNAPSHOTS
+  const startedAt = Date.now()
   const counters: XrefCounters = {
-    xrefDepth: xrefDepthFromEnv(),
+    xrefDepth: depth,
     xrefRecords: 0,
+    xrefRootRecords: 0,
+    xrefNestedRecords: 0,
+    xrefSnapshotReads: 0,
     xrefStaged: 0,
+    xrefReused: 0,
     xrefUnresolved: 0,
     xrefReadFailed: 0,
     xrefShaMismatch: 0,
     xrefStagedBytes: 0,
+    xrefKeyConflicts: 0,
+    xrefLimitReached: 0,
+    xrefDepthLimited: 0,
+    xrefStagingMs: 0,
   }
   const warnings: Array<string> = []
-  const snapshotRow = firstRow(
-    await db
-      .select()
-      .from(vaultFiles)
-      .where(
-        and(
-          eq(vaultFiles.itemId, itemId),
-          sql`${vaultFiles.fileName} ilike '%bom.json'`,
-          isNull(vaultFiles.deletedAt),
-        ),
-      )
-      .orderBy(desc(vaultFiles.uploadedAt))
-      .limit(1),
-  )
-
-  let records: Array<BomXrefRecord> = []
-  if (snapshotRow) {
-    const snapshotBytes = await storage.retrieve(snapshotRow.storagePath)
-    const snapshot = JSON.parse(snapshotBytes.toString('utf8')) as BomSnapshot
-    records = Array.isArray(snapshot.xrefs) ? snapshot.xrefs : []
-    if (snapshot.sourceFileSha256) {
-      // Informational only: the source file itself is verified elsewhere.
-      counters.xrefSnapshotSource = snapshot.sourceFileSha256.length
+  const entries: Array<XrefStageEntry> = []
+  const stageRoot = path.join(options.temporaryDir, 'xrefs')
+  const map: Record<string, string> = {}
+  /** Owner item id -> staged absolute path; the same drawing is staged once. */
+  const stagedByItem = new Map<string, string>()
+  const numberCache = new Map<string, Promise<string | null>>()
+  const itemIdForNumber = (number: string): Promise<string | null> => {
+    const key = number.trim().toLowerCase()
+    let pending = numberCache.get(key)
+    if (!pending) {
+      pending = source.itemIdForNumber(number).catch(() => null)
+      numberCache.set(key, pending)
     }
-  } else {
-    // Fallback without a snapshot: the item's own BOM children by item number,
-    // each mapped to its current DWG (basename = item number + .dwg). A failure
-    // here must never fail the conversion: without a snapshot the drawing
-    // converts exactly like B1, xrefs simply stay placeholders.
+    return pending
+  }
+
+  const addMapKeys = (
+    record: BomXrefRecord,
+    staged: string,
+    overwrite: boolean,
+  ): void => {
+    for (const key of [
+      record.path,
+      record.basename,
+      record.blockName,
+      record.targetItemNumber,
+      path.basename(staged),
+    ]) {
+      if (!key) continue
+      const existing = map[key]
+      if (existing !== undefined && existing !== staged && !overwrite) {
+        counters.xrefKeyConflicts += 1
+        continue
+      }
+      map[key] = staged
+    }
+  }
+
+  const stageRecord = async (
+    record: BomXrefRecord,
+    level: number,
+    parentLabel: string,
+  ): Promise<{ itemId: string; itemNumber: string } | null> => {
+    const label = record.blockName ?? record.basename ?? record.path ?? 'xref'
+    const unresolved = (): null => {
+      counters.xrefUnresolved += 1
+      entries.push({
+        depth: level,
+        itemNumber: xrefTargetNumber(record),
+        itemId: null,
+        fileName: label,
+        bytes: 0,
+        shaMatch: null,
+        status: 'unresolved',
+      })
+      return null
+    }
+    const number = xrefTargetNumber(record)
+    if (!number) {
+      warnings.push(
+        `xref ${label} (depth ${level}, from ${parentLabel}): no item number in the snapshot; the conversion will show a placeholder`,
+      )
+      return unresolved()
+    }
+    const resolvedItemId = await itemIdForNumber(number)
+    if (!resolvedItemId) {
+      warnings.push(
+        `xref ${label} (depth ${level}, from ${parentLabel}): no PDM target item; the conversion will show a placeholder`,
+      )
+      return unresolved()
+    }
+    let ownerItemId: string
     try {
-      const edges = await db
-        .select({ targetItemId: itemRelationships.targetId })
-        .from(itemRelationships)
-        .where(
-          and(
-            eq(itemRelationships.sourceId, itemId),
-            eq(itemRelationships.relationshipType, 'BOM'),
-          ),
+      ownerItemId = await source.ownerItemId(resolvedItemId)
+    } catch (error) {
+      warnings.push(
+        `xref ${label} (depth ${level}, from ${parentLabel}): usage_of resolution failed (${error instanceof Error ? error.message : String(error)}); placeholder`,
+      )
+      return unresolved()
+    }
+    const stagedAlready = stagedByItem.get(ownerItemId)
+    if (stagedAlready) {
+      addMapKeys(record, stagedAlready, false)
+      counters.xrefReused += 1
+      entries.push({
+        depth: level,
+        itemNumber: number,
+        itemId: ownerItemId,
+        fileName: path.basename(stagedAlready),
+        bytes: 0,
+        shaMatch: null,
+        status: 'reused',
+      })
+      return { itemId: ownerItemId, itemNumber: number }
+    }
+    if (counters.xrefStaged >= maxFiles) {
+      if (counters.xrefLimitReached === 0) {
+        counters.xrefLimitReached = 1
+        warnings.push(
+          `xref staging stopped at ${maxFiles} files (depth ${level}, from ${parentLabel}); deeper targets stay placeholders`,
         )
-      const targetIds = edges
-        .map((edge) => edge.targetItemId)
-        .filter((id): id is string => typeof id === 'string')
-      if (targetIds.length > 0) {
+      }
+      entries.push({
+        depth: level,
+        itemNumber: number,
+        itemId: ownerItemId,
+        fileName: label,
+        bytes: 0,
+        shaMatch: null,
+        status: 'limit',
+      })
+      return null
+    }
+    const dwg =
+      (await source.dwgForItem(ownerItemId)) ??
+      (ownerItemId === resolvedItemId
+        ? null
+        : await source.dwgForItem(resolvedItemId))
+    if (!dwg) {
+      warnings.push(
+        `xref ${label} (depth ${level}, from ${parentLabel}): target item has no DWG; the conversion will show a placeholder`,
+      )
+      return unresolved()
+    }
+    let bytes: Buffer
+    try {
+      bytes = await source.read(dwg.storagePath)
+    } catch (error) {
+      counters.xrefReadFailed += 1
+      warnings.push(
+        `xref ${label} (depth ${level}, from ${parentLabel}): vault read failed (${error instanceof Error ? error.message : String(error)}); placeholder`,
+      )
+      return unresolved()
+    }
+    let shaMatch: boolean | null = null
+    if (record.sha256) {
+      const actual = sha256Hex(bytes)
+      shaMatch = actual === record.sha256.toUpperCase()
+      if (!shaMatch) {
+        counters.xrefShaMismatch += 1
+        warnings.push(
+          `xref ${label} (depth ${level}, from ${parentLabel}): sha256 ${actual} differs from the snapshot ${record.sha256.toUpperCase()}; staging the current DWG anyway`,
+        )
+      }
+    }
+    const relative = xrefLayoutPath(
+      record.path ?? record.basename ?? `${ownerItemId}.dwg`,
+      dwg.originalFileName,
+    )
+    const staged = path.join(stageRoot, relative)
+    await fs.mkdir(path.dirname(staged), { recursive: true })
+    await fs.writeFile(staged, bytes)
+    counters.xrefStaged += 1
+    counters.xrefStagedBytes += bytes.length
+    stagedByItem.set(ownerItemId, staged)
+    if (ownerItemId !== resolvedItemId) stagedByItem.set(resolvedItemId, staged)
+    addMapKeys(record, staged, level === 1)
+    entries.push({
+      depth: level,
+      itemNumber: number,
+      itemId: ownerItemId,
+      fileName: path.basename(staged),
+      bytes: bytes.length,
+      shaMatch,
+      status: 'staged',
+    })
+    return { itemId: ownerItemId, itemNumber: number }
+  }
+
+  // Level 1: the root drawing's own xref rows.
+  const root = await source.recordsFor(options.itemId)
+  counters.xrefSnapshotReads = 1
+  counters.xrefRecords = root.records.length
+  counters.xrefRootRecords = root.records.length
+  if (root.source === 'bom-children') {
+    counters.xrefFallbackBomChildren = root.records.length
+  }
+  if (root.warning) {
+    counters.xrefFallbackFailed = 1
+    warnings.push(root.warning)
+  }
+  if (root.source === 'none') {
+    warnings.push(
+      'no BOM snapshot and no BOM children; converting without staged xrefs (placeholders)',
+    )
+  }
+  let frontier: Array<{ itemId: string; itemNumber: string }> = []
+  for (const record of root.records) {
+    const staged = await stageRecord(record, 1, 'root')
+    if (staged) frontier.push(staged)
+  }
+  if (depth === 1) {
+    // The root's own targets are the deepest level: their xrefs are not read.
+    for (const staged of frontier) {
+      counters.xrefDepthLimited += 1
+      entries.push({
+        depth: 2,
+        itemNumber: staged.itemNumber,
+        itemId: staged.itemId,
+        fileName: '',
+        bytes: 0,
+        shaMatch: null,
+        status: 'depth',
+      })
+    }
+    frontier = []
+  }
+
+  // Levels 2..depth: every staged drawing supplies the next level's rows.
+  const readSnapshots = new Set<string>()
+  for (let level = 2; level <= depth && frontier.length > 0; level++) {
+    const next: Array<{ itemId: string; itemNumber: string }> = []
+    for (const parent of frontier) {
+      if (readSnapshots.has(parent.itemId)) continue
+      if (counters.xrefSnapshotReads - 1 >= maxNestedSnapshots) {
+        counters.xrefLimitReached = 1
+        warnings.push(
+          `xref staging stopped reading nested snapshots at ${maxNestedSnapshots} (depth ${level}, item ${parent.itemNumber}); deeper targets stay placeholders`,
+        )
+        break
+      }
+      readSnapshots.add(parent.itemId)
+      counters.xrefSnapshotReads += 1
+      let nested: XrefRecordSet
+      try {
+        nested = await source.recordsFor(parent.itemId)
+      } catch (error) {
+        counters.xrefReadFailed += 1
+        warnings.push(
+          `xref ${parent.itemNumber} (depth ${level - 1}): nested snapshot read failed (${error instanceof Error ? error.message : String(error)}); its targets stay placeholders`,
+        )
+        continue
+      }
+      if (nested.warning) {
+        counters.xrefFallbackFailed = (counters.xrefFallbackFailed ?? 0) + 1
+        warnings.push(nested.warning)
+      }
+      counters.xrefRecords += nested.records.length
+      counters.xrefNestedRecords += nested.records.length
+      if (nested.records.length === 0) {
+        entries.push({
+          depth: level - 1,
+          itemNumber: parent.itemNumber,
+          itemId: parent.itemId,
+          fileName: '',
+          bytes: 0,
+          shaMatch: null,
+          status: 'snapshot-none',
+        })
+        continue
+      }
+      for (const record of nested.records) {
+        const staged = await stageRecord(record, level, parent.itemNumber)
+        if (!staged) continue
+        if (level < depth) {
+          next.push(staged)
+        } else {
+          counters.xrefDepthLimited += 1
+          entries.push({
+            depth: level + 1,
+            itemNumber: staged.itemNumber,
+            itemId: staged.itemId,
+            fileName: '',
+            bytes: 0,
+            shaMatch: null,
+            status: 'depth',
+          })
+        }
+      }
+    }
+    frontier = next
+  }
+
+  counters.xrefStagingMs = Date.now() - startedAt
+  if (Object.keys(map).length === 0) {
+    return { mapPath: null, counters, warnings, entries }
+  }
+  const mapPath = path.join(options.temporaryDir, 'xref-map.json')
+  await fs.writeFile(mapPath, JSON.stringify(map))
+  return { mapPath, counters, warnings, entries }
+}
+
+/** The database and vault implementation of {@link XrefStageSource}. */
+function createDbXrefStageSource(storage: {
+  retrieve: (storagePath: string) => Promise<Buffer>
+}): XrefStageSource {
+  return {
+    async recordsFor(itemId) {
+      const snapshotRow = firstRow(
+        await db
+          .select()
+          .from(vaultFiles)
+          .where(
+            and(
+              eq(vaultFiles.itemId, itemId),
+              sql`${vaultFiles.fileName} ilike '%bom.json'`,
+              isNull(vaultFiles.deletedAt),
+            ),
+          )
+          .orderBy(desc(vaultFiles.uploadedAt))
+          .limit(1),
+      )
+      if (snapshotRow) {
+        const snapshotBytes = await storage.retrieve(snapshotRow.storagePath)
+        const snapshot = JSON.parse(
+          snapshotBytes.toString('utf8'),
+        ) as BomSnapshot
+        return {
+          records: Array.isArray(snapshot.xrefs) ? snapshot.xrefs : [],
+          source: 'snapshot',
+        }
+      }
+      // Fallback without a snapshot: the item's own BOM children by item number,
+      // each mapped to its current DWG (basename = item number + .dwg). A failure
+      // here must never fail the conversion: without a snapshot the drawing
+      // converts exactly like B1, xrefs simply stay placeholders.
+      try {
+        const edges = await db
+          .select({ targetItemId: itemRelationships.targetId })
+          .from(itemRelationships)
+          .where(
+            and(
+              eq(itemRelationships.sourceId, itemId),
+              eq(itemRelationships.relationshipType, 'BOM'),
+            ),
+          )
+        const targetIds = edges
+          .map((edge) => edge.targetItemId)
+          .filter((id): id is string => typeof id === 'string')
+        if (targetIds.length === 0) return { records: [], source: 'none' }
         const targetRows = await db
           .select({ itemNumber: items.itemNumber })
           .from(items)
           .where(inArray(items.id, targetIds))
+        const records: Array<BomXrefRecord> = []
         for (const row of targetRows) {
           if (!row.itemNumber) continue
           records.push({
@@ -672,25 +1094,17 @@ async function stageXrefs(options: {
             sha256: null,
           })
         }
-        counters.xrefFallbackBomChildren = records.length
+        return { records, source: 'bom-children' }
+      } catch (error) {
+        return {
+          records: [],
+          source: 'none',
+          warning: `no BOM snapshot and the BOM-children fallback failed (${error instanceof Error ? error.message : String(error)}); converting without staged xrefs`,
+        }
       }
-    } catch (error) {
-      counters.xrefFallbackFailed = 1
-      warnings.push(
-        `no BOM snapshot and the BOM-children fallback failed (${error instanceof Error ? error.message : String(error)}); converting without staged xrefs`,
-      )
-      records = []
-    }
-  }
-  counters.xrefRecords = records.length
-
-  const stageRoot = path.join(temporaryDir, 'xrefs')
-  const map: Record<string, string> = {}
-  const targetCache = new Map<string, string | null>()
-  const itemIdForNumber = async (number: string): Promise<string | null> => {
-    const key = number.trim().toLowerCase()
-    if (targetCache.has(key)) return targetCache.get(key) ?? null
-    try {
+    },
+    async itemIdForNumber(number) {
+      const key = number.trim().toLowerCase()
       const row = firstRow(
         await db
           .select({ id: items.id })
@@ -698,98 +1112,51 @@ async function stageXrefs(options: {
           .where(sql`lower(${items.itemNumber}) = ${key}`)
           .limit(1),
       )
-      const id = row?.id ?? null
-      targetCache.set(key, id)
-      return id
-    } catch {
-      targetCache.set(key, null)
-      return null
-    }
-  }
-
-  for (const record of records) {
-    const label = record.blockName ?? record.basename ?? record.path ?? 'xref'
-    let targetItemId: string | null = null
-    if (record.targetItemNumber)
-      targetItemId = await itemIdForNumber(record.targetItemNumber)
-    if (!targetItemId && record.basename) {
-      targetItemId = await itemIdForNumber(
-        record.basename.replace(/\.dwg$/i, ''),
-      )
-    }
-    if (!targetItemId) {
-      counters.xrefUnresolved++
-      warnings.push(
-        `xref ${label}: no PDM target item; the conversion will show a placeholder`,
-      )
-      continue
-    }
-    const dwgRow = firstRow(
-      await db
-        .select()
-        .from(vaultFiles)
-        .where(
-          and(
-            eq(vaultFiles.itemId, targetItemId),
-            sql`${vaultFiles.originalFileName} ilike '%.dwg'`,
-            isNull(vaultFiles.deletedAt),
-          ),
+      return row?.id ?? null
+    },
+    async ownerItemId(itemId) {
+      const seen = new Set<string>([itemId])
+      let current = itemId
+      for (let step = 0; step < MAX_OWNER_CHAIN; step++) {
+        const row = firstRow(
+          await db
+            .select({ usageOf: items.usageOf })
+            .from(items)
+            .where(eq(items.id, current))
+            .limit(1),
         )
-        .orderBy(desc(vaultFiles.uploadedAt))
-        .limit(1),
-    )
-    if (!dwgRow) {
-      counters.xrefUnresolved++
-      warnings.push(
-        `xref ${label}: target item has no DWG; the conversion will show a placeholder`,
-      )
-      continue
-    }
-    let bytes: Buffer
-    try {
-      bytes = await storage.retrieve(dwgRow.storagePath)
-    } catch (error) {
-      counters.xrefReadFailed++
-      warnings.push(
-        `xref ${label}: vault read failed (${error instanceof Error ? error.message : String(error)}); placeholder`,
-      )
-      continue
-    }
-    if (record.sha256) {
-      const actual = sha256Hex(bytes)
-      if (actual !== record.sha256.toUpperCase()) {
-        counters.xrefShaMismatch++
-        warnings.push(
-          `xref ${label}: sha256 ${actual} differs from the snapshot ${record.sha256.toUpperCase()}; staging the current DWG anyway`,
-        )
+        const parent = row?.usageOf ?? null
+        if (!parent || seen.has(parent)) return current
+        seen.add(parent)
+        current = parent
       }
-    }
-    const relative = xrefLayoutPath(
-      record.path ?? record.basename ?? `${targetItemId}.dwg`,
-      dwgRow.originalFileName ?? 'xref.dwg',
-    )
-    const staged = path.join(stageRoot, relative)
-    await fs.mkdir(path.dirname(staged), { recursive: true })
-    await fs.writeFile(staged, bytes)
-    counters.xrefStaged++
-    counters.xrefStagedBytes += bytes.length
-    for (const key of [
-      record.path,
-      record.basename,
-      record.blockName,
-      record.targetItemNumber,
-      path.basename(relative),
-    ]) {
-      if (key) map[key] = staged
-    }
+      return current
+    },
+    async dwgForItem(itemId) {
+      const dwgRow = firstRow(
+        await db
+          .select()
+          .from(vaultFiles)
+          .where(
+            and(
+              eq(vaultFiles.itemId, itemId),
+              sql`${vaultFiles.originalFileName} ilike '%.dwg'`,
+              isNull(vaultFiles.deletedAt),
+            ),
+          )
+          .orderBy(desc(vaultFiles.uploadedAt))
+          .limit(1),
+      )
+      if (!dwgRow) return null
+      return {
+        storagePath: dwgRow.storagePath,
+        originalFileName: dwgRow.originalFileName,
+      }
+    },
+    read(storagePath) {
+      return storage.retrieve(storagePath)
+    },
   }
-
-  if (Object.keys(map).length === 0) {
-    return { mapPath: null, counters, warnings }
-  }
-  const mapPath = path.join(temporaryDir, 'xref-map.json')
-  await fs.writeFile(mapPath, JSON.stringify(map))
-  return { mapPath, counters, warnings }
 }
 
 async function runDwgConverter(
@@ -973,6 +1340,14 @@ async function convertAndStore(
           storage,
         })
         await context.log.info('DWG xref staging', xrefStage.counters)
+        // One line per staged/skipped target, per level, so a nested reference
+        // that never got a file is visible in the job log without a debugger.
+        for (const entry of xrefStage.entries) {
+          await context.log.info(
+            `xref stage depth=${entry.depth} item=${entry.itemNumber ?? '?'} file=${entry.fileName || '-'} ${entry.status}`,
+            { ...entry },
+          )
+        }
         for (const warning of xrefStage.warnings) {
           await context.log.warn(warning)
         }

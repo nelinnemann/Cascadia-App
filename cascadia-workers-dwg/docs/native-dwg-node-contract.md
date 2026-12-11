@@ -251,8 +251,11 @@ records, not file_dependencies**.
   drawing's relative path (`COMMON-PARTS/...`, `abs/<basename>` for absolute paths never recreated),
   verifies the snapshot `sha256` (mismatch = warning, current DWG staged), and writes
   `<temp>/xref-map.json`. Without a snapshot it falls back to the item's BOM children
-  (`item_relationships`, type `BOM`) by item number. Nothing is written to the vault; the temp dir is
-  removed by the existing janitor. Depth comes from `CAD_DWG_XREF_DEPTH` (default 1, cap 4).
+  (`item_relationships`, type `BOM`) by item number. Staging is recursive: each staged drawing
+  supplies its own owner-definition snapshot for the next level (10272 -> 10290 -> 10019), bounded by
+  the depth, 64 files and 24 nested snapshots; each target is logged per level. Nothing is written to
+  the vault; the temp dir is removed by the existing janitor. Depth comes from
+  `CAD_DWG_XREF_DEPTH` (default 4, cap 4).
 - Converter (`src/xref.rs`): `--xref-map <json>` (keys: raw path, normalized path, basename, block
   name, item number, all case-insensitive), `--xref-root <dir>` fallback for relative paths,
   `--xref-depth 1..4`, `--xref-missing placeholder|skip`. Breadth-first loading up to depth, one
