@@ -50,7 +50,9 @@ For a DWG conversion (`operation === 'dwg'`), the handler:
      `acadrust conversion failed: …`.
 3. Reads `<temp>/input.glb`, `<temp>/input.report.json` and — for this route — **`<temp>/input.nodes.json`**.
 4. Stores the GLB in the vault (`cad_model`, `model/gltf-binary`) with metadata:
-   - `cad_metadata.software = "acadrust 0.6.9"` (constant `DWG_CONVERTER_VERSION`),
+   - `cad_metadata.software = "acadrust 0.6.9"` (constant `DWG_CONVERTER_SOFTWARE`, built from
+     `DWG_CONVERTER_NAME` + `DWG_CONVERTER_VERSION`). The same name/version pair is recorded as
+     derivative provenance on the GLB row (`derivative_converter` / `derivative_converter_version`),
    - `cad_metadata.polygonCount`, `cad_metadata.hasColors` (read from the GLB JSON, not the report),
    - `cad_metadata.nodes` = the parsed `<stem>.nodes.json` array (the worker's
      `CadNodeManifestEntry[]`, including the additive `handles`/`partName` members).
@@ -128,9 +130,9 @@ Recommended: **vendor the published binary**, keep the worker code untouched.
    The converter image's runtime is Alpine and the binary is static musl, so the copied binary runs
    unchanged in the Alpine jobs-worker image (do **not** copy from a glibc-only build). A private
    registry needs build-time auth for the monorepo build.
-3. Bump `DWG_CONVERTER_VERSION` in `conversion.ts` if the crate version changes; it is only display
-   metadata (`cad_metadata.software`), but it must not lie. `--version` on the pinned image is the
-   cheap check.
+3. Bump `DWG_CONVERTER_VERSION` in `conversion.ts` if the crate version changes; it feeds
+   `cad_metadata.software` (via `DWG_CONVERTER_SOFTWARE`) and the derivative-provenance columns, and
+   it must not lie. `--version` on the pinned image is the cheap check.
 4. Keep the source-build stage available behind a documented rollback until the published image has
    passed the acceptance checks below; do not run both paths at once (the worker binary path is a
    single `DWG_CONVERTER_PATH`).

@@ -88,6 +88,24 @@ export interface FileRecord {
   thumbnailFileId: string | null
   deletedAt: Date | null
   deletedBy: string | null
+
+  /**
+   * Provenance of a converter-written derivative (a `.dwg.glb`,
+   * `.step.glb` or `.stl` mesh generated from this vault): the source row the
+   * converter read and that row's version at conversion time.
+   *
+   * Null on every row that is not a derivative and on every derivative
+   * written before migration 0020 — unknown provenance is honest, never
+   * backfilled by guessing. Additive fields: readers that predate them ignore
+   * them, and a derivative chain's newest row is the only live one because
+   * the converter removes its superseded rows.
+   */
+  derivativeSourceFileId?: string | null
+  derivativeSourceFileVersion?: number | null
+  /** Converter that wrote the bytes: 'acadrust' | 'occt-wasm' | 'pythonocc-core'. */
+  derivativeConverter?: string | null
+  /** The converter's release, when it reports one. */
+  derivativeConverterVersion?: string | null
 }
 
 export interface FileRecordWithItem extends FileRecord {

@@ -117,6 +117,42 @@ export const vaultFiles = pgTable(
       { onDelete: 'set null' },
     ),
 
+    // ------------------------------------------------------------------
+    // Derivative provenance: which source a converter-written derivative
+    // (a `.dwg.glb` / `.step.glb` / `.stl` mesh) was generated from.
+    //
+    // These are NULL on every row that exists before migration 0020 and on
+    // every row that is not a CAD-converter output (uploads, check-ins,
+    // generated part files). That is deliberate: the source of an old
+    // derivative is not knowable from the row, and a guessed value would be
+    // worse than an honest NULL — a PLM that cannot say where a file came
+    // from cannot be the source of truth, but a PLM that invents an answer
+    // is a liability.
+    //
+    // `derivativeSourceFileId` is a soft pointer, not a foreign key, on
+    // purpose: the source is normally still there (files are soft-deleted),
+    // but a derivative outlives its source row's hard deletion as an
+    // explicit "the source we recorded is gone" NULL rather than a
+    // dangling id or a delete that the FK would refuse. The version is the
+    // source row's `file_version` at conversion time, so (id, version)
+    // names the exact bytes the converter read even after a newer version
+    // is uploaded.
+    //
+    // A derivative chain is the set of converter outputs with the same
+    // (item, output file name, applicability, branch); a new conversion
+    // supersedes (REMOVES) the previous rows of its own chain, keeping the
+    // vault's storage bytes. See `storeGeneratedFile` in the jobs worker and
+    // `insert_derivative_file` in cascadia-workers-commons.
+    derivativeSourceFileId: uuid('derivative_source_file_id'),
+    derivativeSourceFileVersion: integer('derivative_source_file_version'),
+    // The converter that wrote the bytes, and its release when it has one
+    // ('acadrust' / 'occt-wasm' / 'pythonocc-core'). Display and diagnosis
+    // only; `cad_metadata.software` keeps the fuller string the UI reads.
+    derivativeConverter: varchar('derivative_converter', { length: 100 }),
+    derivativeConverterVersion: varchar('derivative_converter_version', {
+      length: 100,
+    }),
+
     deletedAt: timestamp('deleted_at', { withTimezone: true }), // Soft delete
     deletedBy: uuid('deleted_by').references(() => users.id),
   },
@@ -143,6 +179,10 @@ export const vaultFiles = pgTable(
     // On the pointer column, and kept: it is what the self-FK's SET NULL scan
     // reads when a thumbnail file is hard-deleted.
     index('idx_vault_files_thumbnail').on(table.thumbnailFileId),
+    // Migration 0020's provenance lookup: "which derivatives came from this
+    // source". Plain (non-unique): a superseded row may share a source with
+    // the live one, and existing rows are NULL.
+    index('idx_vault_files_derivative_source').on(table.derivativeSourceFileId),
     // Partial and unique, on itemId: "at most one thumbnail per item" was a
     // comment the database did nothing about, and the index that stood here
     // was a bare whole-table boolean btree — two values over every row, which

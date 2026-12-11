@@ -44,7 +44,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, like, sql } from 'drizzle-orm'
 import { db } from '@cascadia/api/db'
 import { takeFirst } from '@cascadia/api/db/take-first'
 import { itemRelationships, items } from '@cascadia/api/db/schema/items'
@@ -108,8 +108,14 @@ import type { VaultStorage } from '@cascadia/api/vault/storage/types'
 
 const execFileAsync = promisify(execFile)
 
-/** The native converter release bundled in this test image. */
-const DWG_CONVERTER_VERSION = 'acadrust 0.6.9'
+/**
+ * The native converter's identity and release, recorded as derivative
+ * provenance. `DWG_CONVERTER_SOFTWARE` keeps the display string
+ * `cad_metadata.software` has always carried ('acadrust 0.6.9').
+ */
+const DWG_CONVERTER_NAME = 'acadrust'
+const DWG_CONVERTER_VERSION = '0.6.9'
+const DWG_CONVERTER_SOFTWARE = `${DWG_CONVERTER_NAME} ${DWG_CONVERTER_VERSION}`
 
 /** Matches the size the Python worker's thumbnail renderer used. */
 const THUMBNAIL_SIZE_PX = 512
@@ -353,6 +359,46 @@ async function withProgressHeartbeat<T>(
 // ============================================================================
 
 /**
+ * Provenance of one converter-written derivative: the vault row the
+ * conversion read, that row's version at read time, and the converter that
+ * wrote the output. Set by the DWG/STEP/IGES conversion path for GLB and STL;
+ * the generated thumbnail is stored without it.
+ */
+export interface DerivativeSource {
+  /** vault_files.id of the source file the conversion read. */
+  sourceFileId: string
+  /** The source row's file_version when the conversion started. */
+  sourceFileVersion: number
+  /** Converter identity: 'acadrust' | 'occt-wasm'. */
+  converter: string
+  /** Converter release, when it reports one. */
+  converterVersion: string | null
+}
+
+/** A previous derivative row removed by {@link storeGeneratedFile}. */
+export interface SupersededDerivative {
+  id: string
+  derivativeSourceFileId: string | null
+  derivativeSourceFileVersion: number | null
+}
+
+/**
+ * The `source=<fileId>@<version>` half of the supersede log line.
+ *
+ * Rows written before migration 0020 carry no provenance, so a superseded one
+ * may only be able to say `unknown` — honest, and still exactly one line per
+ * removed row.
+ */
+export function derivativeSourceLabel(
+  sourceFileId: string | null,
+  sourceFileVersion: number | null,
+): string {
+  return sourceFileId
+    ? `${sourceFileId}@${sourceFileVersion ?? 'unknown'}`
+    : 'unknown'
+}
+
+/**
  * Store one generated file and insert its vault row â€” or, on a retried
  * attempt, bring the row the earlier attempt wrote up to date.
  *
@@ -369,11 +415,17 @@ async function withProgressHeartbeat<T>(
  * latest row per (item, lowercased original file name, applicability): the
  * insert here would otherwise fail the whole job with a duplicate-key error,
  * because it always writes `is_latest_version = true`. So the previous
- * main-head row for the same item/name/variant is demoted in the same
- * transaction as the insert â€” atomic, so a failed insert cannot leave the
- * file with no latest row. Branch output (`branchId` set) is exempt: a branch
- * row legitimately sits alongside the main head, and the index only covers
- * branchless rows.
+ * main-head row for the same item/name/variant is retired in the same
+ * transaction as the insert — atomic, so a failed insert cannot leave the
+ * file with no latest row. Branch output (`branchId` set) is exempt from the
+ * main-head rule: a branch row legitimately sits alongside the main head, and
+ * the index only covers branchless rows.
+ *
+ * When `derivative` is present (GLB/STL, never the thumbnail) the retire step
+ * is the supersede rule: the previous converter-output rows of the same
+ * derivative chain are REMOVED, not just demoted, so repeated conversions no
+ * longer accumulate. The removed rows are returned so the caller can log one
+ * `derivative superseded old=<id> source=<fileId>@<version>` line each.
  *
  * Exported for its regression test (`conversion.store.test.ts`); the handler
  * is the only production caller.
@@ -390,8 +442,19 @@ export async function storeGeneratedFile(options: {
   applicability: OptionApplicability | null
   metadata: Record<string, unknown>
   cadMetadata?: VaultCadMetadata
+  /**
+   * Provenance + supersede, set for every derivative the converter writes.
+   * Omitted for the generated thumbnail, which keeps the old demote-only
+   * behaviour (a preview is replaced by pointer, not by row deletion).
+   */
+  derivative?: DerivativeSource
   storage: VaultStorage
-}): Promise<{ fileId: string; reused: boolean }> {
+}): Promise<{
+  fileId: string
+  reused: boolean
+  /** Previous derivative rows removed by the supersede rule; empty on a retry. */
+  superseded: Array<SupersededDerivative>
+}> {
   await options.storage.store(options.storagePath, options.data)
 
   const described = {
@@ -400,6 +463,17 @@ export async function storeGeneratedFile(options: {
     mimeType: options.mimeType,
     metadata: options.metadata,
     cadMetadata: options.cadMetadata ?? null,
+    // On a retried attempt the earlier row keeps its identity and is brought
+    // up to date, provenance included, so a retry converges on exactly what a
+    // first attempt would have written.
+    ...(options.derivative
+      ? {
+          derivativeSourceFileId: options.derivative.sourceFileId,
+          derivativeSourceFileVersion: options.derivative.sourceFileVersion,
+          derivativeConverter: options.derivative.converter,
+          derivativeConverterVersion: options.derivative.converterVersion,
+        }
+      : {}),
   }
 
   const existing = await db
@@ -414,16 +488,61 @@ export async function storeGeneratedFile(options: {
     )
     .returning({ id: vaultFiles.id })
   const existingId = existing[0]?.id
-  if (existingId) return { fileId: existingId, reused: true }
+  if (existingId) {
+    return { fileId: existingId, reused: true, superseded: [] }
+  }
 
-  // Demote the previous main head and insert the new one as one unit. Two
-  // statements were the failure: a fresh conversion inserted a second
-  // `is_latest_version = true, branch_id IS NULL` row for a file that already
-  // had one, and 0017's partial unique index rejected the insert â€” the
-  // conversion job failed after the mesh had already been written to storage.
-  // The demote only touches branchless rows: a branch conversion keeps its
-  // behaviour (its row sits beside the main head, which the index exempts).
+  // The supersede rule and the insert are one unit: a failed insert must not
+  // leave the item with no derivative for this name, and a crash between the
+  // two writes must not leave both the old row and the new one live.
+  //
+  // A derivative (GLB/STL) is superseded by REMOVING its previous rows, not
+  // merely demoting them: the operator's complaint is that every conversion
+  // left its predecessor behind, and a historical mesh row has no separate
+  // value once the source it was made from has moved on. Only rows this path
+  // owns are deleted — the `cad-output/` storage prefix is written by the
+  // converters alone, so a person's upload that happens to share the output
+  // name is demoted below instead, never removed. The vault's storage bytes
+  // are untouched: deleting a row loses the listing, not the file on disk,
+  // which is what a later cleanup step can reclaim if it is ever wanted.
+  //
+  // The chain is (item, lowercased output name, applicability, branch) — the
+  // same identity 0017's partial unique index enforces for main heads, plus
+  // the branch, so a branch conversion supersedes only its own branch's rows.
+  const superseded: Array<SupersededDerivative> = []
   const row = await db.transaction(async (tx) => {
+    if (options.derivative) {
+      const removed = await tx
+        .delete(vaultFiles)
+        .where(
+          and(
+            eq(vaultFiles.itemId, options.itemId),
+            sql`lower(${vaultFiles.originalFileName}) = lower(${options.fileName})`,
+            options.applicability
+              ? eq(vaultFiles.applicability, options.applicability)
+              : isNull(vaultFiles.applicability),
+            options.branchId === null
+              ? isNull(vaultFiles.branchId)
+              : eq(vaultFiles.branchId, options.branchId),
+            isNull(vaultFiles.deletedAt),
+            like(vaultFiles.storagePath, 'cad-output/%'),
+          ),
+        )
+        .returning({
+          id: vaultFiles.id,
+          derivativeSourceFileId: vaultFiles.derivativeSourceFileId,
+          derivativeSourceFileVersion: vaultFiles.derivativeSourceFileVersion,
+        })
+      superseded.push(...removed)
+    }
+
+    // Retire any latest head still claiming this name. For a derivative the
+    // delete above removed every row this path owns, so this now matches only
+    // a foreign row (a manual upload using the converter's output name); it
+    // is demoted rather than deleted, and the demotion is also what keeps
+    // 0017's partial unique index satisfied for the insert below. Branch
+    // output keeps its old behaviour: its row legitimately sits alongside the
+    // main head, which the index exempts.
     if (options.branchId === null) {
       await tx
         .update(vaultFiles)
@@ -472,7 +591,7 @@ export async function storeGeneratedFile(options: {
       'vault_files row',
     )
   })
-  return { fileId: row.id, reused: false }
+  return { fileId: row.id, reused: false, superseded }
 }
 
 // ============================================================================
@@ -1305,10 +1424,21 @@ async function convertAndStore(
   const deflectionMm = deflectionForQuality(payload.meshQuality)
   const software =
     operation === 'dwg'
-      ? DWG_CONVERTER_VERSION
+      ? DWG_CONVERTER_SOFTWARE
       : converter.release
         ? `occt-wasm ${converter.release}`
         : 'occt-wasm'
+  // Provenance for every GLB/STL row this conversion writes: the source vault
+  // row and version the converter read, plus the converter's identity/release.
+  // The generated thumbnail is stored without it (it is a pointer target, not
+  // a derivative the accumulation rule is about).
+  const derivative: DerivativeSource = {
+    sourceFileId: source.id,
+    sourceFileVersion: source.fileVersion,
+    converter: operation === 'dwg' ? DWG_CONVERTER_NAME : 'occt-wasm',
+    converterVersion:
+      operation === 'dwg' ? DWG_CONVERTER_VERSION : converter.release,
+  }
 
   // A derived file on the same Part keeps the source's configuration (the
   // Python worker's rule). Output directed at another item cannot assume
@@ -1526,6 +1656,7 @@ async function convertAndStore(
     }
 
     let glbFileId: string | null = null
+    let supersededCount = 0
     if (requestedFormats.has('glb')) {
       const stored = await storeGeneratedFile({
         itemId: payload.itemId,
@@ -1548,11 +1679,22 @@ async function convertAndStore(
             : {}),
           ...(nodeManifest.length > 0 ? { nodes: nodeManifest } : {}),
         },
+        derivative,
         storage,
       })
       glbFileId = stored.fileId
       storedFileIds.push(stored.fileId)
       storedFormats.push('glb')
+      supersededCount += stored.superseded.length
+      for (const removed of stored.superseded) {
+        await context.log.info(
+          `derivative superseded old=${removed.id} source=${derivativeSourceLabel(
+            removed.derivativeSourceFileId,
+            removed.derivativeSourceFileVersion,
+          )}`,
+          { fileName: glbFileName, newFileId: stored.fileId },
+        )
+      }
 
       // The generated mesh is what the item's 3D view should open by
       // default. Idempotent, so safe on a retried attempt.
@@ -1590,11 +1732,22 @@ async function convertAndStore(
           applicability,
           metadata: { ...commonMetadata, format: 'stl' },
           cadMetadata: { software, polygonCount: stlTriangles },
+          derivative,
           storage,
         })
         stlFileId = stored.fileId
         storedFileIds.push(stored.fileId)
         storedFormats.push('stl')
+        supersededCount += stored.superseded.length
+        for (const removed of stored.superseded) {
+          await context.log.info(
+            `derivative superseded old=${removed.id} source=${derivativeSourceLabel(
+              removed.derivativeSourceFileId,
+              removed.derivativeSourceFileVersion,
+            )}`,
+            { fileName: stlFileName, newFileId: stored.fileId },
+          )
+        }
         await context.log.info('STL stored', {
           stlFileId: stored.fileId,
           fileName: stlFileName,
@@ -1655,6 +1808,9 @@ async function convertAndStore(
       polygonCount,
       conversionTimeMs,
       thumbnailFileId: thumbnailFileId ?? null,
+      // One per removed row, already logged individually; the count makes the
+      // supersede observable at the summary line too.
+      supersededDerivatives: supersededCount,
     })
 
     return {

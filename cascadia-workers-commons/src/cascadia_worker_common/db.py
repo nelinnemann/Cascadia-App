@@ -287,8 +287,8 @@ def get_vault_file(
     where = "id = %s" if include_deleted else "id = %s AND deleted_at IS NULL"
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, item_id, branch_id, file_name, storage_path, uploaded_by, applicability "
-            f"FROM vault_files WHERE {where}",
+            "SELECT id, item_id, branch_id, file_name, storage_path, uploaded_by, applicability, "
+            f"file_version FROM vault_files WHERE {where}",
             (file_id,),
         )
         row = cur.fetchone()
@@ -302,6 +302,7 @@ def get_vault_file(
             storage_path=row[4],
             uploaded_by=str(row[5]),
             applicability=row[6],
+            file_version=row[7] or 1,
         )
 
 
@@ -346,6 +347,134 @@ def insert_vault_file(
             ),
         )
     return file_id
+
+
+def insert_derivative_file(
+    *,
+    item_id: str,
+    branch_id: Optional[str],
+    file_name: str,
+    original_file_name: str,
+    file_size: int,
+    mime_type: str,
+    file_hash: str,
+    storage_path: str,
+    uploaded_by: str,
+    derivative_source_file_id: str,
+    derivative_source_file_version: int,
+    derivative_converter: str,
+    derivative_converter_version: Optional[str],
+    file_category: str = "cad_model",
+    cad_metadata: Optional[dict] = None,
+    applicability: Optional[dict] = None,
+) -> tuple[str, list[dict]]:
+    """Insert a converter-written derivative and supersede its chain.
+
+    A CAD conversion (the Python worker's STEP/IGES -> GLB/STL, and the Node
+    jobs worker's own writer for the same shapes) uploads its output as a new
+    ``vault_files`` row every time. Before migration 0020 it merely demoted the
+    previous row (or, here, left it alone), so repeated conversions accumulated
+    stale meshes: production item PN-010331 carried ten ``*.dwg.glb`` rows, nine
+    of them stale. This function is the Python writer's half of the durable fix.
+
+    In one transaction it:
+
+    1. DELETEs the previous rows of this derivative's chain — same item,
+       lowercased output name, applicability and branch, live, and with a
+       ``cad-output/`` storage path (the prefix only the converters write, so a
+       person's upload that happens to share the output name is never
+       deleted). The vault's storage bytes are not touched.
+    2. Demotes any remaining latest head of the same name on main, which is
+       both a foreign row's retirement and what keeps migration 0017's partial
+       unique index satisfied for the insert.
+    3. Inserts the new row with its provenance: the source vault file id and
+       version the converter read, plus the converter identity/release.
+
+    Returns ``(new_file_id, superseded_rows)`` where each superseded row is
+    ``{"id", "derivative_source_file_id", "derivative_source_file_version"}``
+    so the caller can log one ``derivative superseded old=<id> source=...`` line
+    per removal. Rows written before 0020 carry no provenance; their source is
+    reported as unknown rather than guessed.
+    """
+    conn = get_connection()
+    file_id = str(uuid.uuid4())
+    applicability_param = (
+        psycopg.types.json.Json(applicability) if applicability else None
+    )
+    superseded: list[dict] = []
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM vault_files "
+                "WHERE item_id = %s "
+                "  AND lower(original_file_name) = lower(%s) "
+                "  AND branch_id IS NOT DISTINCT FROM %s "
+                "  AND applicability IS NOT DISTINCT FROM %s::jsonb "
+                "  AND deleted_at IS NULL "
+                "  AND storage_path LIKE 'cad-output/%%' "
+                "RETURNING id, derivative_source_file_id, "
+                "          derivative_source_file_version",
+                (
+                    item_id,
+                    original_file_name,
+                    branch_id,
+                    applicability_param,
+                ),
+            )
+            superseded = [
+                {
+                    "id": str(row[0]),
+                    "derivative_source_file_id": (
+                        str(row[1]) if row[1] else None
+                    ),
+                    "derivative_source_file_version": row[2],
+                }
+                for row in cur.fetchall()
+            ]
+            if branch_id is None:
+                cur.execute(
+                    "UPDATE vault_files SET "
+                    "  is_latest_version = false, is_checked_out = false, "
+                    "  checked_out_by = NULL, checked_out_at = NULL, "
+                    "  is_item_thumbnail = false, is_primary_model = false "
+                    "WHERE item_id = %s "
+                    "  AND lower(original_file_name) = lower(%s) "
+                    "  AND applicability IS NOT DISTINCT FROM %s::jsonb "
+                    "  AND is_latest_version = true "
+                    "  AND branch_id IS NULL "
+                    "  AND deleted_at IS NULL",
+                    (item_id, original_file_name, applicability_param),
+                )
+            cur.execute(
+                "INSERT INTO vault_files "
+                "(id, item_id, branch_id, file_name, original_file_name, file_size, "
+                "mime_type, file_hash, storage_type, storage_path, file_version, "
+                "is_latest_version, uploaded_by, uploaded_at, file_category, cad_metadata, "
+                "applicability, derivative_source_file_id, derivative_source_file_version, "
+                "derivative_converter, derivative_converter_version) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'local', %s, 1, true, %s, NOW(), "
+                "%s, %s::jsonb, %s::jsonb, %s, %s, %s, %s)",
+                (
+                    file_id,
+                    item_id,
+                    branch_id,
+                    file_name,
+                    original_file_name,
+                    file_size,
+                    mime_type,
+                    file_hash,
+                    storage_path,
+                    uploaded_by,
+                    file_category,
+                    psycopg.types.json.Json(cad_metadata) if cad_metadata else None,
+                    applicability_param,
+                    derivative_source_file_id,
+                    derivative_source_file_version,
+                    derivative_converter,
+                    derivative_converter_version,
+                ),
+            )
+    return file_id, superseded
 
 
 def update_vault_file_thumbnail(file_id: str, thumbnail_file_id: str) -> None:

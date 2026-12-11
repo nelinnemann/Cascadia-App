@@ -25,6 +25,7 @@ import pika
 import pika.channel
 import pika.spec
 
+from . import __version__ as CONVERTER_VERSION
 from .assembly import decompose_step_assembly
 from .config import settings
 from .converter import convert_single, convert_single_with_colors
@@ -35,6 +36,7 @@ from .db import (
     close_connection,
     compute_file_hash,
     get_vault_file,
+    insert_derivative_file,
     insert_vault_file,
     mark_job_completed,
     mark_job_failed,
@@ -54,6 +56,40 @@ from .models import (
 from .output_formats import GLB, STL, plan_storage, stl_fallback_reason
 
 logger = logging.getLogger(__name__)
+
+#: Converter identity recorded as derivative provenance on every GLB/STL row.
+#: The version is this package's ``__version__`` (imported above).
+CONVERTER_IDENTITY = "pythonocc-core"
+
+
+def _derivative_source_label(row: dict) -> str:
+    """``<fileId>@<version>`` for a superseded derivative row.
+
+    Rows written before migration 0020 carry no provenance, so they can only
+    honestly say ``unknown``.
+    """
+    source_id = row.get("derivative_source_file_id")
+    if not source_id:
+        return "unknown"
+    version = row.get("derivative_source_file_version")
+    return "%s@%s" % (source_id, version if version is not None else "unknown")
+
+
+def _log_superseded(
+    job_id: str,
+    file_name: str,
+    new_file_id: str,
+    superseded: list[dict],
+) -> None:
+    """Log one ``derivative superseded old=<id> source=<fileId>@<version>`` line per removal."""
+    for old in superseded:
+        add_job_log(
+            job_id,
+            "info",
+            "derivative superseded old=%s source=%s"
+            % (old["id"], _derivative_source_label(old)),
+            {"fileName": file_name, "newFileId": new_file_id},
+        )
 
 # RabbitMQ topology constants (must match Node.js client)
 EXCHANGE_NAME = "jobs.topic"
@@ -502,7 +538,9 @@ def _execute_conversion(job_id: str, payload: CadConversionPayload) -> CadConver
 
         # Store output STL files in vault
         for output in outputs if plan.store_stl else []:
-            file_id = _store_stl(job_id, payload, output, output_applicability)
+            file_id = _store_stl(
+                job_id, payload, output, output_applicability, vault_file
+            )
             output_file_ids.append(file_id)
 
             if payload.decompose:
@@ -546,7 +584,7 @@ def _execute_conversion(job_id: str, payload: CadConversionPayload) -> CadConver
                 if output.glb_nodes:
                     glb_cad_meta["nodes"] = [n.model_dump() for n in output.glb_nodes]
 
-                glb_file_id = insert_vault_file(
+                glb_file_id, superseded = insert_derivative_file(
                     item_id=payload.itemId,
                     branch_id=payload.outputBranchId,
                     file_name=glb_filename,
@@ -559,7 +597,12 @@ def _execute_conversion(job_id: str, payload: CadConversionPayload) -> CadConver
                     file_category="cad_model",
                     cad_metadata=glb_cad_meta,
                     applicability=output_applicability,
+                    derivative_source_file_id=vault_file.id,
+                    derivative_source_file_version=vault_file.file_version,
+                    derivative_converter=CONVERTER_IDENTITY,
+                    derivative_converter_version=CONVERTER_VERSION,
                 )
+                _log_superseded(job_id, glb_filename, glb_file_id, superseded)
 
                 glb_file_ids.append(glb_file_id)
 
@@ -602,7 +645,9 @@ def _execute_conversion(job_id: str, payload: CadConversionPayload) -> CadConver
             )
             for output in outputs:
                 output_file_ids.append(
-                    _store_stl(job_id, payload, output, output_applicability)
+                    _store_stl(
+                        job_id, payload, output, output_applicability, vault_file
+                    )
                 )
 
         stored_formats = [
@@ -682,6 +727,7 @@ def _store_stl(
     payload: CadConversionPayload,
     output: ConversionOutput,
     applicability: Optional[dict],
+    source_file,
 ) -> str:
     """Copy one converted STL into the vault and record it; returns its id."""
     file_size = os.path.getsize(output.stl_path)
@@ -705,7 +751,7 @@ def _store_stl(
     if output.bounding_box:
         cad_meta["boundingBox"] = output.bounding_box.model_dump()
 
-    return insert_vault_file(
+    stl_file_id, superseded = insert_derivative_file(
         item_id=payload.itemId,
         branch_id=payload.outputBranchId,
         file_name=stl_filename,
@@ -718,7 +764,13 @@ def _store_stl(
         file_category="cad_model",
         cad_metadata=cad_meta,
         applicability=applicability,
+        derivative_source_file_id=source_file.id,
+        derivative_source_file_version=source_file.file_version,
+        derivative_converter=CONVERTER_IDENTITY,
+        derivative_converter_version=CONVERTER_VERSION,
     )
+    _log_superseded(job_id, stl_filename, stl_file_id, superseded)
+    return stl_file_id
 
 
 def _copy_file(src: str, dst: str) -> None:

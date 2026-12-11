@@ -35,3 +35,6 @@ class VaultFileRecord(BaseModel):
     storage_path: str
     uploaded_by: str
     applicability: Optional[dict] = None
+    # The row's version number, read so a conversion can record which source
+    # version it generated a derivative from (migration 0020 provenance).
+    file_version: int = 1

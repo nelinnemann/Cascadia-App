@@ -2914,6 +2914,13 @@ export class FileService {
         isPrimaryModel: vaultFiles.isPrimaryModel,
         isItemThumbnail: vaultFiles.isItemThumbnail,
         cadMetadata: vaultFiles.cadMetadata,
+        // Derivative provenance (migration 0020). Additive: null everywhere
+        // it is not recorded, which is every row that is not a converter
+        // output and every derivative written before the columns existed.
+        derivativeSourceFileId: vaultFiles.derivativeSourceFileId,
+        derivativeSourceFileVersion: vaultFiles.derivativeSourceFileVersion,
+        derivativeConverter: vaultFiles.derivativeConverter,
+        derivativeConverterVersion: vaultFiles.derivativeConverterVersion,
         deletedAt: vaultFiles.deletedAt,
         deletedBy: vaultFiles.deletedBy,
         // Item fields

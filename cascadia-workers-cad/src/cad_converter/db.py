@@ -21,6 +21,7 @@ from cascadia_worker_common.db import (  # noqa: F401 — re-exports
     get_connection,
     get_job,
     get_vault_file,
+    insert_derivative_file,
     insert_vault_file,
     mark_job_completed,
     mark_job_failed,
