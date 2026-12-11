@@ -106,23 +106,21 @@ describe('buildPartTree', () => {
     )
 
     // The resolved component is the structural row; the two local-only
-    // assembly layers disappear and all their solids go to one root bucket.
-    expect(tree.roots.map((root) => root.label)).toEqual([
-      'ASSY',
-      'Local parts (2)',
-    ])
+    // assembly layers disappear and their solids become ASSY's Local parts leaf.
+    expect(tree.roots.map((root) => root.label)).toEqual(['ASSY'])
     expect(tree.roots[0]!.children.map((child) => child.label)).toEqual([
       '10271',
+      'Local parts (2)',
     ])
     expect(tree.roots[0]!.resolvedCount).toBe(1)
 
-    const bucket = tree.roots[1]!
+    const bucket = tree.roots[0]!.children[1]!
     expect(bucket.synthetic).toBe(true)
     expect(bucket.children.map((child) => child.label)).toEqual([
       'Solid3D#4B0',
       'Solid3D#4C0',
     ])
-    expect(bucket.children.map((child) => child.depth)).toEqual([1, 1])
+    expect(bucket.children.map((child) => child.depth)).toEqual([2, 2])
     expect(bucket.children.map((child) => child.parentId)).toEqual([
       bucket.id,
       bucket.id,
@@ -212,16 +210,41 @@ describe('buildPartTree', () => {
       ],
       { hasItemCandidates: true },
     )
-    expect(tree.roots.map((root) => root.label)).toEqual([
-      'ROOT',
-      'Local parts (1)',
-    ])
+    expect(tree.roots.map((root) => root.label)).toEqual(['ROOT'])
     expect(tree.roots[0]!.children.map((child) => child.label)).toEqual([
       '10271',
+      'Local parts (1)',
     ])
-    const bucket = tree.roots[1]!
+    const bucket = tree.roots[0]!.children[1]!
     expect(bucket.synthetic).toBe(true)
     expect(bucket.children[0]!.node?.nodeKey).toBe('THING')
+  })
+
+  it('gives each xref its own leaf, and none to a pure-xref child', () => {
+    const nodes = [
+      chainNode('300/Solid3D#1', ['300', 'Solid3D#1'], null, 'unmatched'),
+      chainNode(
+        '300/200/Item',
+        ['300', '200'],
+        itemPart('200', 'Pure xref child'),
+      ),
+      chainNode('300/Solid3D#2', ['300', 'Solid3D#2'], null, 'unmatched'),
+    ]
+    const tree = buildPartTree(nodes, {
+      hasItemCandidates: true,
+      candidateItemNumbers: ['300', '200'],
+    })
+    expect(tree.roots.map((root) => root.label)).toEqual(['300'])
+    const xref300 = tree.roots[0]!
+    // Nested xref 200 first; 300's two local rows last.
+    expect(xref300.children.map((child) => child.label)).toEqual([
+      '200',
+      'Local parts (2)',
+    ])
+    const xref200 = xref300.children[0]!
+    // 200 has no local descendants: no leaf.
+    expect(xref200.children.some((child) => child.synthetic)).toBe(false)
+    expect(xref200.children[0]!.node?.part?.itemNumber).toBe('200')
   })
 
   it('orders xref groups by part number and Local parts by line/quantity/node key', () => {
@@ -257,32 +280,43 @@ describe('buildPartTree', () => {
       candidateItemNumbers: ['300', '200', '100'],
     })
 
-    // (a) xref/assembly rows first, (b) by resolved part number; (c) the
-    // single root Local parts leaf is last.
+    // Every structural node keeps its nested xrefs above its own Local parts
+    // leaf; the root gets a leaf only for its own (not-under-xref) locals.
     expect(tree.roots.map((root) => root.label)).toEqual([
       '100',
       '300',
-      'Local parts (8)',
+      'Local parts (1)',
     ])
     const xref300 = tree.roots[1]!
-    // Nested xref 200 stays under its xref node; its local leaf went to the
-    // one root bucket, so the nested group is structural but empty.
-    expect(xref300.children.map((child) => child.label)).toEqual(['200'])
+    expect(xref300.children.map((child) => child.label)).toEqual([
+      '200',
+      'Local parts (4)',
+    ])
+    const xref200 = xref300.children[0]!
+    expect(xref200.children.map((child) => child.label)).toEqual([
+      'Local parts (2)',
+    ])
+    expect(tree.roots[0]!.children.map((child) => child.label)).toEqual([
+      'Local parts (1)',
+    ])
 
     // (c) local parts: BOM line, quantity, then node key as the final tiebreak.
-    const bucket = tree.roots[2]!
+    const bucket300 = xref300.children[1]!
     expect(
-      bucket.children.map((child) => child.node?.nodeKey),
+      bucket300.children.map((child) => child.node?.nodeKey),
     ).toEqual([
       '300/Solid3D#LINE1B',
       '300/Solid3D#LINE1',
       '300/Solid3D#LINE2',
-      '100/Solid3D#L',
-      '300/200/Solid3D#N1',
-      '300/200/Solid3D#N2',
       '300/Solid3D#A',
-      'Solid3D#ROOT',
     ])
+    expect(
+      xref200.children[0]!.children.map((child) => child.node?.nodeKey),
+    ).toEqual(['300/200/Solid3D#N1', '300/200/Solid3D#N2'])
+    // Root own local part only.
+    expect(
+      tree.roots[2]!.children.map((child) => child.node?.nodeKey),
+    ).toEqual(['Solid3D#ROOT'])
   })
 })
 
@@ -350,24 +384,26 @@ describe('buildPartTree uniform-chain merge', () => {
     ]
     const tree = buildPartTree(nodes, { hasItemCandidates: false })
 
-    // The unmatched leaf is a local part and leaves the mixed chain; the two
-    // named rows keep the converter's grouping under *U32.
-    expect(tree.roots.map((root) => root.label)).toEqual([
-      '*U32',
-      'Local parts (1)',
-    ])
+    // The unmatched leaf is a local part and becomes a Local parts leaf under
+    // the mixed chain's own node; the two named rows keep the converter's
+    // grouping under *U32.
+    expect(tree.roots.map((root) => root.label)).toEqual(['*U32'])
     const root = tree.roots[0]!
     expect(root.merged).toBeUndefined()
     expect(root.technicalPath).toBeUndefined()
-    expect(root.partCount).toBe(2)
+    expect(root.partCount).toBe(3)
 
     const inner = root.children[0]!
     expect(inner.label).toBe('Solid3D#2455')
-    expect(inner.children).toHaveLength(2)
+    expect(inner.children.map((child) => child.label)).toEqual([
+      '*U32/Solid3D#2455',
+      '*U32/Solid3D#2455#2',
+      'Local parts (1)',
+    ])
     expect(tree.byId.get(['*U32', 'Solid3D#2455'].join('\u0001'))).toBe(inner)
     expect(tree.byKey.get('*U32/Solid3D#2455')?.node).not.toBeNull()
     expect(tree.byKey.get('*U32/Solid3D#2455#3')?.parentId).toBe(
-      tree.roots[1]!.id,
+      inner.children[2]!.id,
     )
   })
 

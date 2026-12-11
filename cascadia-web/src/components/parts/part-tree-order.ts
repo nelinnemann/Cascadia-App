@@ -14,12 +14,13 @@ import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
  *    anonymous leaf geometry (`Solid3D#4B0`) plus the connector's
  *    `class:"local"` BOM rows the nested resolver now names (`L Askeflange…`,
  *    `Body_1`). Left in place they bury the XREF groups that *are* the
- *    structure, so every local part is collected into one synthetic root
- *    (`Local parts (85)`) that can be collapsed as one bucket. An
- *    assembly/XREF group stays in place even when all its leaves were local;
- *    a purely anonymous grouping row disappears.
- * 2. **Rows are ordered deterministically.** Assemblies/XREFs sort before the
- *    local bucket, within a level by resolved part number (xrefs without a
+ *    structure, so each structural node gets its own collapsible
+ *    (`Local parts (n)`) leaf for the local parts in its own subtree; the root
+ *    leaf holds only locals not under any xref. Nested xrefs stay structural
+ *    children above that leaf. An xref with no locals gets no leaf, and a
+ *    purely anonymous local-only grouping row disappears.
+ * 2. **Rows are ordered deterministically.** Assemblies/XREFs sort before that
+ *    node's local leaf, within a level by resolved part number (xrefs without a
  *    resolved number follow the numbered ones), with the row id as the final
  *    tiebreak. Local parts sort by BOM line, quantity, then node key. The GLB
  *    manifest order is never a tiebreak: a re-conversion cannot reshuffle the
@@ -54,7 +55,7 @@ export interface PartTreeItem {
   children: Array<PartTreeItem>
   /** Selectable leaves in this subtree. */
   partCount: number
-  /** Resolved components in this subtree; zero means the local bucket. */
+  /** Resolved components in this subtree; zero means local-only content. */
   resolvedCount: number
   /** Lowercased text a search compares against. */
   matchText: string
@@ -293,8 +294,8 @@ function mergeUniformChains(
 }
 
 /**
- * Build the tree, group local parts under one bucket, order deterministically,
- * then merge the uniform anonymous chains.
+ * Build the tree, give each structural node its own Local parts leaf, order
+ * deterministically, then merge the uniform anonymous chains.
  *
  * `hasItemCandidates` tells a virtual BOM row part apart from a local one for
  * counting; `candidateItemNumbers` is the assembly's BOM candidate numbers -
@@ -383,15 +384,14 @@ export function buildPartTree(
     else roots.push(leaf)
   }
 
-  // ---- Group every local part under one synthetic root --------------------
+  // ---- Give every structural node its own Local parts leaf ----------------
   //
-  // This is the overview rule: assemblies/XREF groups stay at the top, nested
-  // xrefs stay under their xref node, and every local part - anonymous
-  // geometry and connector `class:"local"` BOM rows alike - is collected into
-  // one collapsible "Local parts (n)" leaf instead of being scattered through
-  // the xref groups. A group whose label is a BOM candidate is an xref or an
-  // assembly, so it stays even when all its leaves were local; an anonymous
-  // grouping row left with no structural content is removed.
+  // An xref/assembly keeps its nested xrefs as structural children, in part
+  // order, and gets one collapsible "Local parts (n)" leaf as its last child
+  // for the local rows/geometry that belong to its own subtree. The root gets
+  // a leaf only for local parts that are not under any xref. An xref with no
+  // locals therefore has no leaf. A purely anonymous local-only grouping row
+  // disappears and its leaves bubble to the nearest structural parent.
   const candidateNumbers = new Set(
     (options.candidateItemNumbers ?? [])
       .map((number) => number.trim().toLowerCase())
@@ -427,58 +427,71 @@ export function buildPartTree(
     if (quantityA !== quantityB) return quantityA < quantityB ? -1 : 1
     return (a.node?.nodeKey ?? a.id).localeCompare(b.node?.nodeKey ?? b.id)
   }
-
-  /**
-   * Remove every local leaf from its path-derived group and collect it for the
-   * single root "Local parts (n)" bucket. A candidate-labelled group (an
-   * xref/assembly) stays even when all its leaves were local; a purely
-   * anonymous local-only grouping row disappears.
-   */
-  const localParts: Array<PartTreeItem> = []
-  const detachLocal = (items: Array<PartTreeItem>): Array<PartTreeItem> => {
-    const kept: Array<PartTreeItem> = []
-    for (const item of items) {
-      if (item.node !== null) {
-        if (isLocalPart(item.node)) localParts.push(item)
-        else kept.push(item)
-        continue
-      }
-      item.children = detachLocal(item.children)
-      if (isCandidateGroup(item) || item.children.length > 0) {
-        kept.push(item)
-      } else {
-        byId.delete(item.id)
-      }
-    }
-    return kept
-  }
-  roots = detachLocal(roots)
-
-  if (localParts.length > 0) {
-    localParts.sort(compareLocal)
-    for (const leaf of localParts) {
-      leaf.parentId = LOCAL_PARTS_ID
-      leaf.depth = 1
+  const makeLocalBucket = (
+    leaves: Array<PartTreeItem>,
+    parent: PartTreeItem | null,
+  ): PartTreeItem => {
+    leaves.sort(compareLocal)
+    const id =
+      parent === null
+        ? LOCAL_PARTS_ID
+        : `${parent.id}${ID_SEPARATOR}__local_parts__`
+    const depth = parent === null ? 0 : parent.depth + 1
+    for (const leaf of leaves) {
+      leaf.parentId = id
+      leaf.depth = depth + 1
     }
     const bucket: PartTreeItem = {
-      id: LOCAL_PARTS_ID,
-      depth: 0,
-      label: `Local parts (${localParts.length})`,
-      parentId: null,
+      id,
+      depth,
+      label: `Local parts (${leaves.length})`,
+      parentId: parent?.id ?? null,
       node: null,
-      children: localParts,
+      children: leaves,
       partCount: 0,
       resolvedCount: 0,
       matchText: '',
       synthetic: true,
     }
     byId.set(bucket.id, bucket)
-    roots.push(bucket)
+    return bucket
+  }
+
+  const processLevel = (
+    children: Array<PartTreeItem>,
+  ): { structural: Array<PartTreeItem>; local: Array<PartTreeItem> } => {
+    const structural: Array<PartTreeItem> = []
+    const local: Array<PartTreeItem> = []
+    for (const child of children) {
+      if (child.node !== null) {
+        if (isLocalPart(child.node)) local.push(child)
+        else structural.push(child)
+        continue
+      }
+      const nested = processLevel(child.children)
+      if (isCandidateGroup(child) || nested.structural.length > 0) {
+        child.children = nested.structural
+        if (nested.local.length > 0) {
+          child.children.push(makeLocalBucket(nested.local, child))
+        }
+        structural.push(child)
+      } else {
+        byId.delete(child.id)
+        local.push(...nested.local)
+      }
+    }
+    return { structural, local }
+  }
+
+  const processed = processLevel(roots)
+  roots = processed.structural
+  if (processed.local.length > 0) {
+    roots.push(makeLocalBucket(processed.local, null))
   }
 
   // ---- Deterministic component order --------------------------------------
   //
-  // (a) assemblies/xrefs before the local bucket, (b) within a level by the
+  // (a) assemblies/xrefs before their own local leaf, (b) within a level by the
   // resolved part number (candidate label first: an xref group is named by its
   // own part number, not by one of its children), then id as the final
   // tiebreak. Never the GLB manifest order - a re-conversion must not reshuffle.

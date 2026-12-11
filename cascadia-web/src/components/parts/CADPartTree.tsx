@@ -37,8 +37,8 @@ import { Button } from '@/components/ui'
  * the selected leaf's ancestors and scrolls it into view.
  *
  * The tree starts fully collapsed: a native DWG's structure runs to hundreds of
- * rows, and the deterministic first level (assemblies/XREFs, then the
- * "Local parts" bucket) is the overview worth opening on.
+ * rows, and the deterministic first level (assemblies/XREFs, then each node's
+ * "Local parts" leaf) is the overview worth opening on.
  */
 /** What the tree can do to the model's per-part visibility. */
 export interface CADPartTreeVisibility {
