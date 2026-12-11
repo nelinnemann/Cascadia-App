@@ -45,7 +45,7 @@
  * files. No writes are issued anywhere.
  */
 
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
 const DERIVATIVE_FORMATS = ['glb', 'stl']
 /** Storage prefix only the CAD converters write; a person's upload never has it. */
@@ -59,6 +59,8 @@ const ITEM_PAGE_SIZE = 1000
  */
 const MAX_ATTEMPTS = 8
 const MAX_RETRY_DELAY_MS = 10_000
+/** A stuck socket must not hang the whole read: every request has a deadline. */
+const REQUEST_TIMEOUT_MS = 30_000
 
 function usage() {
   console.error(
@@ -75,6 +77,7 @@ function usage() {
       '  --min-interval-ms <n>  minimum spacing between request starts (default 400;',
       '                         the read API is rate-limited per caller and a cleanup',
       '                         or batch-convert run may share the same bucket)',
+      '  --progress-file <path> append a progress line every 50 items read',
       '',
       'Read-only: only GET requests are issued; nothing is deleted.',
     ].join('\n'),
@@ -91,6 +94,7 @@ function parseArgs(argv) {
     insecure: false,
     concurrency: 2,
     minIntervalMs: 400,
+    progressFile: null,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -124,6 +128,9 @@ function parseArgs(argv) {
         break
       case '--min-interval-ms':
         options.minIntervalMs = Number.parseInt(value(), 10)
+        break
+      case '--progress-file':
+        options.progressFile = value()
         break
       case '--help':
       case '-h':
@@ -182,13 +189,24 @@ function retryDelayMs(response, attempt) {
  * by every concurrent worker. This is the difference between a report that
  * finishes and one that collides with another API client and 429s forever.
  */
-function createPacer(minIntervalMs) {
+function createPacer(initialIntervalMs) {
   let nextStartAt = 0
-  return async function pace() {
-    const now = Date.now()
-    const waitMs = Math.max(0, nextStartAt - now)
-    nextStartAt = Math.max(now, nextStartAt) + minIntervalMs
-    if (waitMs > 0) await sleep(waitMs)
+  let intervalMs = initialIntervalMs
+  return {
+    async pace() {
+      const now = Date.now()
+      const waitMs = Math.max(0, nextStartAt - now)
+      nextStartAt = Math.max(now, nextStartAt) + intervalMs
+      if (waitMs > 0) await sleep(waitMs)
+    },
+    /** A 429 means another client is competing for the same bucket: back off. */
+    slowDown() {
+      intervalMs = Math.min(Math.max(intervalMs * 2, 500), 2_000)
+    },
+    speedUp() {
+      if (intervalMs > initialIntervalMs)
+        intervalMs = Math.max(initialIntervalMs, Math.round(intervalMs * 0.85))
+    },
   }
 }
 
@@ -197,16 +215,21 @@ function createApi(baseUrl, token, minIntervalMs) {
     Authorization: `Bearer ${token}`,
     Accept: 'application/json',
   }
-  const pace = createPacer(minIntervalMs)
+  const pacer = createPacer(minIntervalMs)
+  let successesSinceRetry = 0
   async function getJson(path) {
     let lastError = null
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
       let response = null
       try {
-        await pace()
-        response = await fetch(baseUrl + path, { headers })
+        await pacer.pace()
+        response = await fetch(baseUrl + path, {
+          headers,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        })
         if (response.status === 429 || response.status >= 500) {
           lastError = new Error(`GET ${path} -> HTTP ${response.status}`)
+          if (response.status === 429) pacer.slowDown()
           if (attempt < MAX_ATTEMPTS) {
             await sleep(retryDelayMs(response, attempt))
             continue
@@ -222,10 +245,17 @@ function createApi(baseUrl, token, minIntervalMs) {
             `GET ${path} -> HTTP ${response.status}: ${body.slice(0, 300)}`,
           )
         }
-        return await response.json()
+        const body = await response.json()
+        successesSinceRetry += 1
+        if (successesSinceRetry >= 20) {
+          pacer.speedUp()
+          successesSinceRetry = 0
+        }
+        return body
       } catch (error) {
         lastError = error
         if (response === null && attempt < MAX_ATTEMPTS && isRetryable(error)) {
+          pacer.slowDown()
           await sleep(retryDelayMs(null, attempt))
           continue
         }
@@ -238,13 +268,15 @@ function createApi(baseUrl, token, minIntervalMs) {
 }
 
 function isRetryable(error) {
+  if (error instanceof Error && error.name === 'TimeoutError') return true
   const cause = error instanceof Error ? error.cause : null
   const code = cause && typeof cause === 'object' ? cause.code : null
   return (
     code === 'ECONNRESET' ||
     code === 'ETIMEDOUT' ||
     code === 'EAI_AGAIN' ||
-    code === 'UND_ERR_SOCKET'
+    code === 'UND_ERR_SOCKET' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT'
   )
 }
 
@@ -541,11 +573,18 @@ async function main() {
 
   const items = await listItems(api)
   console.error(`scanned ${items.length} items; reading their files...`)
+  let completed = 0
   const withFiles = await mapConcurrent(
     items,
     options.concurrency,
     async (item) => {
       const files = await filesForItem(api, item.id)
+      completed += 1
+      if (completed % 50 === 0) {
+        const line = `${new Date().toISOString()} ${completed}/${items.length} items read\n`
+        console.error(line.trimEnd())
+        if (options.progressFile) appendFileSync(options.progressFile, line)
+      }
       return { ...item, files }
     },
   )
