@@ -152,6 +152,18 @@ export interface CadModelNode {
    * BOM snapshot), the one case with no unique identity to offer.
    */
   resolution: 'auto' | 'manual' | 'excluded' | 'unmatched' | 'handle' | 'bom'
+  /**
+   * Which BOM snapshot proved a handle/bom resolution: the assembly's own
+   * (`assembly`) or a nested item's (`nested`). Absent on name-matched models
+   * and on unmatched nodes. Additive: readers that ignore it keep working.
+   */
+  snapshotSource?: 'assembly' | 'nested'
+  /**
+   * The nested item whose snapshot produced a `nested` resolution. Absent for
+   * `assembly` rows, so a client can tell "this row came from the drawing I
+   * opened" apart from "this row came from a subassembly's snapshot".
+   */
+  snapshotItemId?: string
 }
 
 /**
@@ -306,10 +318,14 @@ export function parseBomSnapshot(raw: string): BomSnapshot | null {
 }
 
 /**
- * The snapshot row a node belongs to: a row path must be a **prefix** of the
- * node's handle chain (`["499"]` joins `["499","4B0","2519"]`). The longest
- * matching prefix wins; two different rows tying at that length is ambiguous
- * and resolves to null, never to a guess.
+ * The snapshot row a node belongs to: a row path must match the node's handle
+ * chain **exactly** (`["499"]` joins `["499"]`, never `["499","4B0"]`).
+ *
+ * Exactness is load-bearing. A structured xref model contains descendants whose
+ * chains begin with the insert's handle; a prefix join made every one of them
+ * inherit the insert's part identity, which is why nested nodes all read as the
+ * xref they sit under. A deeper chain belongs to the nested drawing: see
+ * findXrefAncestorRow and matchNestedSnapshotRow.
  *
  * A null join is the whole answer for a native DWG node: `resolveNodePart`
  * reports it `unmatched` and does not fall back to a name match. The rule is
@@ -322,11 +338,48 @@ export function handleJoinRow(
 ): BomSnapshotRow | null {
   if (!nodeHandles || nodeHandles.length === 0) return null
   let best: BomSnapshotRow | null = null
-  let bestLength = 0
   let ambiguous = false
   for (const row of rows) {
     for (const path of row.paths) {
-      if (path.length > nodeHandles.length) continue
+      // Exact only: a deeper chain belongs to a nested drawing, never to the
+      // row at its prefix. See findXrefAncestorRow for the nested path.
+      if (path.length !== nodeHandles.length) continue
+      let matches = true
+      for (let index = 0; index < path.length; index++) {
+        if (path[index] !== nodeHandles[index]) {
+          matches = false
+          break
+        }
+      }
+      if (!matches) continue
+      if (best === null) {
+        best = row
+      } else if (row !== best) {
+        ambiguous = true
+      }
+    }
+  }
+  return ambiguous ? null : best
+}
+
+/**
+ * The nearest ancestor row that is an xref, whose path is a strict prefix of
+ * the node's handle chain. It only points at the nested drawing; it never gives
+ * the node an identity. The returned suffix is matched against that item's own
+ * snapshot by matchNestedSnapshotRow.
+ */
+export function findXrefAncestorRow(
+  nodeHandles: Array<string> | undefined,
+  rows: Array<BomSnapshotRow>,
+): { row: BomSnapshotRow; suffix: Array<string> } | null {
+  if (!nodeHandles || nodeHandles.length === 0) return null
+  let best: BomSnapshotRow | null = null
+  let bestLength = 0
+  let ambiguous = false
+  for (const row of rows) {
+    if (row.class !== 'xref') continue
+    for (const path of row.paths) {
+      if (path.length === 0 || path.length >= nodeHandles.length) continue
       let matches = true
       for (let index = 0; index < path.length; index++) {
         if (path[index] !== nodeHandles[index]) {
@@ -340,6 +393,41 @@ export function handleJoinRow(
         bestLength = path.length
         ambiguous = false
       } else if (path.length === bestLength && row !== best) {
+        ambiguous = true
+      }
+    }
+  }
+  return best && !ambiguous
+    ? { row: best, suffix: nodeHandles.slice(bestLength) }
+    : null
+}
+
+/**
+ * The row of a nested item's own snapshot that a nested handle suffix names.
+ * Exact, for the same reason handleJoinRow is exact: a longer suffix is deeper
+ * geometry inside that row, not the row's own identity. Ambiguity -> null.
+ */
+export function matchNestedSnapshotRow(
+  suffix: Array<string> | undefined,
+  rows: Array<BomSnapshotRow>,
+): BomSnapshotRow | null {
+  if (!suffix || suffix.length === 0) return null
+  let best: BomSnapshotRow | null = null
+  let ambiguous = false
+  for (const row of rows) {
+    for (const path of row.paths) {
+      if (path.length !== suffix.length) continue
+      let matches = true
+      for (let index = 0; index < path.length; index++) {
+        if (path[index] !== suffix[index]) {
+          matches = false
+          break
+        }
+      }
+      if (!matches) continue
+      if (best === null) {
+        best = row
+      } else if (row !== best) {
         ambiguous = true
       }
     }
@@ -889,7 +977,7 @@ export function resolveNodePart(
     const row = handleJoinRow(handles, context.snapshot.rows)
     if (!row) return { part: null, resolution: 'unmatched' }
 
-    const matched = matchSnapshotRow(row, context.candidates)
+    const matched = matchSnapshotRowCandidate(row, context.candidates)
     if (matched) return { part: toNodePart(matched), resolution: 'handle' }
     // The drawing's BOM has a row the PDM does not prove by exact item number;
     // the row is the part, never a name-guessed item behind it.
@@ -941,7 +1029,7 @@ export function toNodePart(candidate: MatchCandidate): CadModelNodeCandidate {
  * DWG path, because one label can describe two different parts while the
  * drawing's row is one concrete entity.
  */
-function matchSnapshotRow(
+export function matchSnapshotRowCandidate(
   row: BomSnapshotRow,
   candidates: Array<MatchCandidate>,
 ): MatchCandidate | null {

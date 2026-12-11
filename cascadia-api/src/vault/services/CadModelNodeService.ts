@@ -3,7 +3,11 @@
 
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import {
+  bomRowPart,
   createNodeResolutionContext,
+  findXrefAncestorRow,
+  matchNestedSnapshotRow,
+  matchSnapshotRowCandidate,
   parseBomSnapshot,
   resolveNodePart,
   toMatchCandidate,
@@ -11,8 +15,10 @@ import {
 } from '@cascadia/commons/vault/cad-nodes'
 import type {
   BomSnapshot,
+  BomSnapshotRow,
   CadModelNode,
   CadModelNodeCandidate,
+  CadModelNodePartResolution,
   MatchCandidate,
 } from '@cascadia/commons/vault/cad-nodes'
 import { StorageFactory } from '@/vault/storage/storage-factory'
@@ -40,6 +46,24 @@ const MAX_BOM_DEPTH = 24
  * never in the BOM.
  */
 const MAX_BOM_CANDIDATES = 5000
+
+/**
+ * Ceiling on nested BOM snapshots loaded for one model read.
+ *
+ * A depth-4 xref model can contain several nested drawings; each snapshot is a
+ * storage read and a parse. Only xref rows that a node's chain actually reaches
+ * are loaded, and this bound keeps a pathological model from turning one viewer
+ * poll into hundreds of reads. Nodes beyond the bound stay unmatched (the
+ * honest answer) rather than falling back to an ancestor's identity.
+ */
+const MAX_NESTED_SNAPSHOTS = 24
+
+/**
+ * How many nested xref hops one node chain may follow (e.g. the structure
+ * 10272 -> 10290 -> 10287 is depth 2). Bounded so a cyclic/malformed chain
+ * cannot recurse without end; a chain deeper than this stays unmatched.
+ */
+const MAX_NESTED_XREF_DEPTH = 4
 
 /**
  * Parsed `*bom.json` snapshots, keyed by vault file identity and content hash.
@@ -118,16 +142,82 @@ export class CadModelNodeService {
       snapshot,
     })
 
-    const nodes = manifest.map(
-      (entry): CadModelNode => ({
-        nodeKey: entry.nodeKey,
-        name: entry.name,
-        path: entry.path,
-        ...(entry.handles && entry.handles.length > 0
-          ? { handles: entry.handles }
-          : {}),
-        polygonCount: entry.polygonCount,
-        ...resolveNodePart(entry, resolution),
+    // Nested snapshots are loaded at most once per item for this read, and
+    // bounded by MAX_NESTED_SNAPSHOTS. A failed/absent nested snapshot is a
+    // null answer, never a reason to fall back to the ancestor's part.
+    //
+    // The snapshot lives with the OWNER definition, not the design-local usage
+    // copy the BOM edge targets, so the owner chain is resolved before the
+    // `<dwg>.bom.json` lookup - the same rule the connector follows for files.
+    type LoadedNestedSnapshot = { snapshot: BomSnapshot; ownerItemId: string }
+    const nestedSnapshots = new Map<string, Promise<LoadedNestedSnapshot | null>>()
+    let nestedLookups = 0
+    const loadNestedSnapshot = (
+      itemId: string,
+    ): Promise<LoadedNestedSnapshot | null> => {
+      const cached = nestedSnapshots.get(itemId)
+      if (cached !== undefined) return cached
+      if (nestedLookups >= MAX_NESTED_SNAPSHOTS) return Promise.resolve(null)
+      nestedLookups++
+      const pending = (async (): Promise<LoadedNestedSnapshot | null> => {
+        const ownerItemId = await this.ownerItemIdFor(itemId)
+        const ownerSnapshot = await this.bomSnapshotFor(ownerItemId)
+        return ownerSnapshot ? { snapshot: ownerSnapshot, ownerItemId } : null
+      })().catch(() => null)
+      nestedSnapshots.set(itemId, pending)
+      return pending
+    }
+
+    const nodes = await Promise.all(
+      manifest.map(async (entry): Promise<CadModelNode> => {
+        const base: CadModelNode = {
+          nodeKey: entry.nodeKey,
+          name: entry.name,
+          path: entry.path,
+          ...(entry.handles && entry.handles.length > 0
+            ? { handles: entry.handles }
+            : {}),
+          polygonCount: entry.polygonCount,
+          ...resolveNodePart(entry, resolution),
+        }
+
+        // A root-snapshot join is the assembly's own proof. Mark the source so
+        // the client can tell it from a nested item's snapshot.
+        if (
+          resolution.snapshot &&
+          (base.resolution === 'handle' || base.resolution === 'bom')
+        ) {
+          base.snapshotSource = 'assembly'
+        }
+
+        // No exact root row: if the chain starts under an xref row, this node
+        // belongs to that nested drawing. Resolve it against the nested item's
+        // own snapshot; no match stays unmatched (never an ancestor's part).
+        if (
+          resolution.snapshot &&
+          base.resolution === 'unmatched' &&
+          !resolution.overrides.has(entry.nodeKey) &&
+          entry.handles &&
+          entry.handles.length > 0
+        ) {
+          const nested = await this.resolveNestedNode(
+            entry.handles,
+            resolution.snapshot,
+            candidates,
+            loadNestedSnapshot,
+          )
+          if (nested) {
+            base.part = nested.part
+            if (nested.bomRow !== undefined) base.bomRow = nested.bomRow
+            base.resolution = nested.resolution
+            base.snapshotSource = 'nested'
+            if (nested.snapshotItemId !== undefined) {
+              base.snapshotItemId = nested.snapshotItemId
+            }
+          }
+        }
+
+        return base
       }),
     )
 
@@ -136,6 +226,74 @@ export class CadModelNodeService {
       nodes,
       candidates: candidates.map(toNodePart),
     }
+  }
+
+  /**
+   * Resolve a chain that sits below an xref row against the nested item's own
+   * BOM snapshot.
+   *
+   * At each level the rule is the same: an **exact** row match is the only
+   * identity, and an xref row is only a pointer to the next drawing. The suffix
+   * after the xref row is matched exactly against that item's rows; a suffix
+   * that is deeper than the row is geometry inside the row, not the row's
+   * part. Returns null when nothing proves the node, so the caller keeps it
+   * unmatched.
+   */
+  private static async resolveNestedNode(
+    handles: Array<string>,
+    rootSnapshot: BomSnapshot,
+    candidates: Array<MatchCandidate>,
+    loadSnapshot: (
+      itemId: string,
+    ) => Promise<{ snapshot: BomSnapshot; ownerItemId: string } | null>,
+  ): Promise<(CadModelNodePartResolution & { snapshotItemId?: string }) | null> {
+    let remaining = handles
+    let snapshot: BomSnapshot = rootSnapshot
+    let nestedItemId: string | undefined
+
+    for (let depth = 0; depth < MAX_NESTED_XREF_DEPTH; depth++) {
+      const exact = matchNestedSnapshotRow(remaining, snapshot.rows)
+      if (exact) {
+        return { ...this.partForSnapshotRow(exact, candidates), snapshotItemId: nestedItemId }
+      }
+
+      const ancestor = findXrefAncestorRow(remaining, snapshot.rows)
+      if (!ancestor) return null
+
+      // The xref row's exact item number is the only way to find the drawing
+      // to open. No candidate = do not guess a filename or a part.
+      const nestedCandidate = matchSnapshotRowCandidate(ancestor.row, candidates)
+      if (!nestedCandidate) return null
+
+      const nested = await loadSnapshot(nestedCandidate.itemId)
+      if (!nested) return null
+
+      nestedItemId = nested.ownerItemId
+      remaining = ancestor.suffix
+      snapshot = nested.snapshot
+    }
+
+    return null
+  }
+
+  /**
+   * A snapshot row as a node part, using the same split as the root resolver:
+   * a row whose exact item number proves one candidate is that PLM part; a
+   * local row (or a row with no provable candidate) is the virtual BOM row.
+   */
+  private static partForSnapshotRow(
+    row: BomSnapshotRow,
+    candidates: Array<MatchCandidate>,
+  ): CadModelNodePartResolution {
+    // A local line is CAD-only by definition: its name/properties are the
+    // identity, even if a stray itemNumber cell is present.
+    const matched = row.class === 'local'
+      ? null
+      : matchSnapshotRowCandidate(row, candidates)
+    if (matched) {
+      return { part: toNodePart(matched), resolution: 'handle' }
+    }
+    return { ...bomRowPart(row), resolution: 'bom' }
   }
 
   /**
@@ -225,6 +383,31 @@ export class CadModelNodeService {
 
     if (!item) throw new NotFoundError('Item', itemId)
     return item.masterId
+  }
+
+  /**
+   * The root definition of an item's `usage_of` chain.
+   *
+   * A design-local usage copy has no snapshot of its own: the connector uploads
+   * `<dwg>.bom.json` beside the definition. Following the chain here is the
+   * server-side counterpart of the connector's owner resolution. A missing
+   * row or a cycle returns the last id seen, so the caller still has a bounded,
+   * deterministic fallback (probably no snapshot -> unresolved).
+   */
+  private static async ownerItemIdFor(itemId: string): Promise<string> {
+    const seen = new Set<string>([itemId])
+    let current = itemId
+    for (let depth = 0; depth < 16; depth++) {
+      const [row] = await db
+        .select({ usageOf: items.usageOf })
+        .from(items)
+        .where(eq(items.id, current))
+        .limit(1)
+      if (!row || !row.usageOf || seen.has(row.usageOf)) return current
+      seen.add(row.usageOf)
+      current = row.usageOf
+    }
+    return current
   }
 
   /** The node as it now reads, so a write answers with what a read would. */
@@ -343,7 +526,7 @@ export class CadModelNodeService {
       .limit(1)
 
     if (!file) return null
-    const cacheKey = `${file.id}:${file.fileVersion}:${file.fileHash ?? ''}`
+    const cacheKey = `${file.id}:${file.fileVersion}:${file.fileHash}`
     const cached = snapshotCache.get(cacheKey)
     if (cached !== undefined) return cached
 

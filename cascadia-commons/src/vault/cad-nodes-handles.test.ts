@@ -7,9 +7,11 @@ import {
   bomRowLengthSuffixes,
   bomRowPart,
   createNodeResolutionContext,
+  findXrefAncestorRow,
   handleJoinRow,
   isGenericStandardName,
   isProfileOrPipeRow,
+  matchNestedSnapshotRow,
   normalizeHandle,
   normalizeLengthValue,
   normalizeSizeDesignation,
@@ -155,28 +157,72 @@ describe('parseBomSnapshot', () => {
 describe('handleJoinRow', () => {
   const rows = [row('10271', [['499']]), row('sub', [['1EC17', '8A5']])]
 
-  it('joins a depth-1 row by prefix', () => {
-    expect(handleJoinRow(['499', '4B0', '2519'], rows)?.name).toBe('10271')
+  it('joins only an exact chain', () => {
     expect(handleJoinRow(['499'], rows)?.name).toBe('10271')
+    expect(handleJoinRow(['499', '4B0', '2519'], rows)).toBeNull()
   })
 
   it('does not join a chain that only shares a suffix', () => {
     expect(handleJoinRow(['999', '499'], rows)).toBeNull()
   })
 
-  it('prefers the longest matching prefix', () => {
+  it('joins a deeper chain only when the full path is present', () => {
     const nested = [row('parent', [['499']]), row('child', [['499', '4B0']])]
-    expect(handleJoinRow(['499', '4B0', '2519'], nested)?.name).toBe('child')
+    expect(handleJoinRow(['499', '4B0'], nested)?.name).toBe('child')
+    // The chain is one segment deeper than the child row: this is nested
+    // geometry, not the child part, so it must not inherit that identity.
+    expect(handleJoinRow(['499', '4B0', '2519'], nested)).toBeNull()
   })
 
   it('returns null for ambiguous rows at the same depth', () => {
     const ambiguous = [row('a', [['499']]), row('b', [['499']])]
-    expect(handleJoinRow(['499', '4B0'], ambiguous)).toBeNull()
+    expect(handleJoinRow(['499'], ambiguous)).toBeNull()
   })
 
   it('returns null for nodes without handles', () => {
     expect(handleJoinRow([], rows)).toBeNull()
     expect(handleJoinRow(undefined, rows)).toBeNull()
+  })
+})
+
+describe('findXrefAncestorRow', () => {
+  const rows = [
+    row('local', [['499']]),
+    { ...row('10290', [['3825E']]), class: 'xref' as const, itemNumber: '10290' },
+    { ...row('10287', [['3825E', '84C']]), class: 'xref' as const, itemNumber: '10287' },
+  ]
+
+  it('returns the nearest xref row and the remaining suffix', () => {
+    const found = findXrefAncestorRow(['3825E', '84C', '5C2E'], rows)
+    expect(found?.row.name).toBe('10287')
+    expect(found?.suffix).toEqual(['5C2E'])
+  })
+
+  it('does not treat the exact xref row itself as a nested ancestor', () => {
+    expect(findXrefAncestorRow(['3825E'], rows)).toBeNull()
+  })
+
+  it('ignores non-xref rows', () => {
+    expect(findXrefAncestorRow(['499', '4B0'], rows)).toBeNull()
+  })
+})
+
+describe('matchNestedSnapshotRow', () => {
+  const nestedRows = [row('Body_1', [['6F']]), row('Body_2', [['72']])]
+
+  it('resolves the final nested handle segment exactly', () => {
+    expect(matchNestedSnapshotRow(['6F'], nestedRows)?.name).toBe('Body_1')
+  })
+
+  it('does not inherit a row from a deeper suffix', () => {
+    expect(matchNestedSnapshotRow(['6F', '999'], nestedRows)).toBeNull()
+    expect(matchNestedSnapshotRow(['999'], nestedRows)).toBeNull()
+  })
+
+  it('returns null for an empty suffix or ambiguous exact path', () => {
+    expect(matchNestedSnapshotRow([], nestedRows)).toBeNull()
+    expect(matchNestedSnapshotRow(['6F'], [row('a', [['6F']]), row('b', [['6F']])]))
+      .toBeNull()
   })
 })
 
@@ -675,6 +721,74 @@ describe('bomRowPart', () => {
   })
 })
 
+describe('nested-node resolver fixtures', () => {
+  const candidate = candidateOf('10290', 'L Askeflange')
+
+  it('resolves an exact root row', () => {
+    const result = resolveNodePart(
+      nodeOf('10290', { handles: ['3825E'] }),
+      contextOf({
+        candidates: [candidate],
+        snapshot: snapshotOf([rowOf({ name: '10290', itemNumber: '10290', paths: [['3825E']] })]),
+      }),
+    )
+    expect(result.resolution).toBe('handle')
+    expect(result.part).toMatchObject({ itemNumber: '10290' })
+  })
+
+  it('does not let a deeper chain inherit the root row', () => {
+    const result = resolveNodePart(
+      nodeOf('10290/10284/Solid3D#5CAD', { handles: ['3825E', '891', '5CAD'] }),
+      contextOf({
+        candidates: [candidate],
+        snapshot: snapshotOf([rowOf({ name: '10290', itemNumber: '10290', paths: [['3825E']] })]),
+      }),
+    )
+    expect(result.resolution).toBe('unmatched')
+    expect(result.part).toBeNull()
+  })
+
+  it('resolves a nested node through the second snapshot (10290 -> 10287 -> 6286)', () => {
+    // Root drawing 10272: 10290 is an xref row at 3825E. Its own snapshot says
+    // 10287 is an xref row at A55. 10287's snapshot has the local row 6286.
+    const rootRows = [
+      { ...row('10290', [['3825E']]), class: 'xref' as const, itemNumber: '10290' },
+    ]
+    const nested10290 = snapshotOf([
+      { ...row('10287', [['A55']]), class: 'xref' as const, itemNumber: '10287' },
+    ])
+    const nested10287 = snapshotOf([
+      { ...row('L Askeflange Askeudløb M8 2000mm_1', [['6286']]), class: 'local' as const },
+    ])
+    const handles = ['3825E', 'A55', '6286']
+
+    const first = findXrefAncestorRow(handles, rootRows)
+    expect(first?.row.name).toBe('10290')
+    expect(first?.suffix).toEqual(['A55', '6286'])
+
+    const second = findXrefAncestorRow(first!.suffix, nested10290.rows)
+    expect(second?.row.name).toBe('10287')
+    expect(second?.suffix).toEqual(['6286'])
+
+    const row6286 = matchNestedSnapshotRow(second!.suffix, nested10287.rows)
+    expect(row6286).not.toBeNull()
+    expect(bomRowDisplayName(row6286!)).toBe('L Askeflange Askeudløb M8 2000mm_1')
+  })
+
+  it('leaves a nested node unnamed when no row matches', () => {
+    const rootRows = [
+      { ...row('10290', [['3825E']]), class: 'xref' as const, itemNumber: '10290' },
+    ]
+    const nested = snapshotOf([
+      { ...row('10287', [['A55']]), class: 'xref' as const, itemNumber: '10287' },
+    ])
+    const first = findXrefAncestorRow(['3825E', 'A55', '6286'], rootRows)
+    expect(first).not.toBeNull()
+    expect(findXrefAncestorRow(first!.suffix, nested.rows)).not.toBeNull()
+    expect(matchNestedSnapshotRow(['6286'], snapshotOf([]).rows)).toBeNull()
+  })
+})
+
 describe('resolveNodePart', () => {
   it('turns a joined row without an item number into a virtual part', () => {
     const result = resolveNodePart(
@@ -686,6 +800,7 @@ describe('resolveNodePart', () => {
             name: 'LOCAL-1',
             number: '10',
             quantity: '3',
+            paths: [['499', '4B0']],
           }),
         ]),
       }),
