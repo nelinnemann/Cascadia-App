@@ -6,6 +6,8 @@ import {
   bomRowPart,
   createNodeResolutionContext,
   findXrefAncestorRow,
+  isGeometryContainerName,
+  matchNestedLocalRowPath,
   matchNestedSnapshotRow,
   matchSnapshotRowCandidate,
   parseBomSnapshot,
@@ -202,6 +204,7 @@ export class CadModelNodeService {
         ) {
           const nested = await this.resolveNestedNode(
             entry.handles,
+            entry.path,
             resolution.snapshot,
             candidates,
             loadNestedSnapshot,
@@ -210,7 +213,7 @@ export class CadModelNodeService {
             base.part = nested.part
             if (nested.bomRow !== undefined) base.bomRow = nested.bomRow
             base.resolution = nested.resolution
-            base.snapshotSource = 'nested'
+            base.snapshotSource = nested.snapshotSource
             if (nested.snapshotItemId !== undefined) {
               base.snapshotItemId = nested.snapshotItemId
             }
@@ -241,23 +244,61 @@ export class CadModelNodeService {
    */
   private static async resolveNestedNode(
     handles: Array<string>,
+    nodePath: Array<string> | undefined,
     rootSnapshot: BomSnapshot,
     candidates: Array<MatchCandidate>,
     loadSnapshot: (
       itemId: string,
     ) => Promise<{ snapshot: BomSnapshot; ownerItemId: string } | null>,
-  ): Promise<(CadModelNodePartResolution & { snapshotItemId?: string }) | null> {
+  ): Promise<
+    | (CadModelNodePartResolution & {
+        snapshotItemId?: string
+        snapshotSource: 'assembly' | 'nested'
+      })
+    | null
+  > {
     let remaining = handles
+    let remainingPath = nodePath?.slice()
     let snapshot: BomSnapshot = rootSnapshot
     let nestedItemId: string | undefined
 
+    const resolved = (
+      row: BomSnapshotRow,
+    ): CadModelNodePartResolution & {
+      snapshotItemId?: string
+      snapshotSource: 'assembly' | 'nested'
+    } => ({
+      ...this.partForSnapshotRow(row, candidates),
+      snapshotItemId: nestedItemId,
+      snapshotSource: nestedItemId === undefined ? 'assembly' : 'nested',
+    })
+
     for (let depth = 0; depth < MAX_NESTED_XREF_DEPTH; depth++) {
+      // Exact row first: a full-chain match is the strongest evidence.
       const exact = matchNestedSnapshotRow(remaining, snapshot.rows)
-      if (exact) {
-        return { ...this.partForSnapshotRow(exact, candidates), snapshotItemId: nestedItemId }
-      }
+      if (exact) return resolved(exact)
 
       const ancestor = findXrefAncestorRow(remaining, snapshot.rows)
+      const local = matchNestedLocalRowPath(remaining, snapshot.rows)
+      if (local) {
+        // A local row's snapshot path is the insert handle; the trailing node
+        // handles are geometry containers inside that same BOM row
+        // (["B4B"] vs ["B4B","B55"]). The extra node PATH segments must be
+        // geometry containers only, so this never crosses into a nested xref.
+        const extraPath = remainingPath?.slice(local.path.length)
+        const geometrySuffix =
+          extraPath === undefined ||
+          extraPath.every((segment) => isGeometryContainerName(segment))
+        const ancestorLength = ancestor
+          ? remaining.length - ancestor.suffix.length
+          : 0
+        // A deeper xref ancestor wins over a shallower local prefix: the row
+        // must belong to the same item level, never to an ancestor xref.
+        if (geometrySuffix && local.path.length >= ancestorLength) {
+          return resolved(local.row)
+        }
+      }
+
       if (!ancestor) return null
 
       // The xref row's exact item number is the only way to find the drawing
@@ -269,6 +310,8 @@ export class CadModelNodeService {
       if (!nested) return null
 
       nestedItemId = nested.ownerItemId
+      const ancestorPathLength = remaining.length - ancestor.suffix.length
+      remainingPath = remainingPath?.slice(ancestorPathLength)
       remaining = ancestor.suffix
       snapshot = nested.snapshot
     }

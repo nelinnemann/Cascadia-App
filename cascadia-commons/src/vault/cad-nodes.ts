@@ -435,6 +435,80 @@ export function matchNestedSnapshotRow(
   return ambiguous ? null : best
 }
 
+export interface NestedLocalRowMatch {
+  row: BomSnapshotRow
+  path: Array<string>
+}
+
+/**
+ * A converter path segment that is only a geometry container below a BOM row:
+ * `Solid3D#B55`, or the duplicate-marked `Solid3D#B55#2`. The row path is the
+ * insert/component; this trailing container is the solid inside that row.
+ */
+export function isGeometryContainerName(segment: string): boolean {
+  return /^Solid3D#[^/]*$/i.test(segment)
+}
+
+/**
+ * The **local** row of a nested item's snapshot whose path is a prefix of the
+ * nested handle suffix, plus the matched row path.
+ *
+ * The native converter writes a snapshot row's `paths` as the row's *insert*
+ * handle (`["B4B"]`), while a GLB leaf carries the whole instance chain
+ * (`["499","B4B","B55"]`: outer xref, insert, Solid3D leaf). After the outer
+ * xref is stripped the suffix is `["B4B","B55"]`, one segment longer than the
+ * row path. The extra trailing handle is the solid inside that BOM row, not a
+ * different part, so local rows match by prefix. Xref rows do NOT use this:
+ * their identity must be exact (see matchNestedSnapshotRow), which is what
+ * keeps a deeper chain from inheriting an ancestor xref's part.
+ *
+ * Longest prefix wins; two different local rows tying at that length is
+ * ambiguous and returns null, never a guess.
+ */
+export function matchNestedLocalRowPath(
+  suffix: Array<string> | undefined,
+  rows: Array<BomSnapshotRow>,
+): NestedLocalRowMatch | null {
+  if (!suffix || suffix.length === 0) return null
+  let best: BomSnapshotRow | null = null
+  let bestPath: Array<string> | null = null
+  let bestLength = 0
+  let ambiguous = false
+  for (const row of rows) {
+    if (row.class !== 'local') continue
+    for (const path of row.paths) {
+      if (path.length === 0 || path.length > suffix.length) continue
+      let matches = true
+      for (let index = 0; index < path.length; index++) {
+        if (path[index] !== suffix[index]) {
+          matches = false
+          break
+        }
+      }
+      if (!matches) continue
+      if (path.length > bestLength) {
+        best = row
+        bestPath = path
+        bestLength = path.length
+        ambiguous = false
+      } else if (path.length === bestLength && row !== best) {
+        ambiguous = true
+      }
+    }
+  }
+  return best && bestPath && !ambiguous
+    ? { row: best, path: bestPath }
+    : null
+}
+
+/** Row-only form of {@link matchNestedLocalRowPath}. */
+export function matchNestedLocalRow(
+  suffix: Array<string> | undefined,
+  rows: Array<BomSnapshotRow>,
+): BomSnapshotRow | null {
+  return matchNestedLocalRowPath(suffix, rows)?.row ?? null
+}
+
 /**
  * A CAD size string reduced to a designation token: `SHS80 X 80 X 4.0` becomes
  * `SHS80x80x4`.

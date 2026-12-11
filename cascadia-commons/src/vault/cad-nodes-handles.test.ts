@@ -10,7 +10,10 @@ import {
   findXrefAncestorRow,
   handleJoinRow,
   isGenericStandardName,
+  isGeometryContainerName,
   isProfileOrPipeRow,
+  matchNestedLocalRow,
+  matchNestedLocalRowPath,
   matchNestedSnapshotRow,
   normalizeHandle,
   normalizeLengthValue,
@@ -223,6 +226,81 @@ describe('matchNestedSnapshotRow', () => {
     expect(matchNestedSnapshotRow([], nestedRows)).toBeNull()
     expect(matchNestedSnapshotRow(['6F'], [row('a', [['6F']]), row('b', [['6F']])]))
       .toBeNull()
+  })
+})
+
+describe('matchNestedLocalRow (insert handle vs leaf chain)', () => {
+  // Exactly the 10271 shape: snapshot rows carry the insert handle, while the
+  // GLB node suffix carries the insert handle plus the Solid3D leaf handle.
+  const nestedRows = [
+    rowOf({
+      rowKey: 'r0',
+      name: 'ISO 657-RECT PIPE',
+      number: '1',
+      class: 'local',
+      paths: [['B4B'], ['B84']],
+      properties: {
+        Length: '1928',
+        LengthUnit: 'mm',
+        Size: 'RHS80 X 40 X 4.0',
+      },
+    }),
+    rowOf({
+      rowKey: 'r4',
+      name: 'ISO 657-SQ PIPE',
+      number: '5',
+      class: 'local',
+      paths: [['4B0'], ['502']],
+      properties: {
+        Length: '3240',
+        LengthUnit: 'mm',
+        Size: 'SHS80 X 80 X 4.0',
+      },
+    }),
+    rowOf({
+      rowKey: 'rx',
+      name: '10287',
+      number: '6',
+      class: 'xref',
+      itemNumber: '10287',
+      paths: [['A55']],
+    }),
+  ]
+
+  it('matches a local row whose path omits the trailing solid handle', () => {
+    const matched = matchNestedLocalRow(['B4B', 'B55'], nestedRows)
+    expect(matched?.name).toBe('ISO 657-RECT PIPE')
+    expect(bomRowDisplayName(matched!)).toBe('RHS80x40x4-L1928')
+    expect(matchNestedLocalRowPath(['B4B', 'B55'], nestedRows)?.path).toEqual([
+      'B4B',
+    ])
+    expect(matchNestedLocalRow(['4B0', '2519'], nestedRows)?.rowKey).toBe('r4')
+  })
+
+  it('leaves an unmatched local solid handle unnamed', () => {
+    expect(matchNestedLocalRow(['825'], nestedRows)).toBeNull()
+  })
+
+  it('does not prefix-match xref rows (deeper chain must not inherit)', () => {
+    expect(matchNestedLocalRow(['A55', '5CAD'], nestedRows)).toBeNull()
+    expect(matchNestedSnapshotRow(['A55', '5CAD'], nestedRows)).toBeNull()
+    expect(matchNestedSnapshotRow(['A55'], nestedRows)?.name).toBe('10287')
+  })
+
+  it('returns null for ambiguous local rows', () => {
+    expect(
+      matchNestedLocalRow(
+        ['B4B', 'B55'],
+        [row('a', [['B4B']]), row('b', [['B4B']])],
+      ),
+    ).toBeNull()
+  })
+
+  it('recognises only geometry-container suffixes', () => {
+    expect(isGeometryContainerName('Solid3D#B55')).toBe(true)
+    expect(isGeometryContainerName('Solid3D#B55#2')).toBe(true)
+    expect(isGeometryContainerName('*U12')).toBe(false)
+    expect(isGeometryContainerName('10287')).toBe(false)
   })
 })
 
