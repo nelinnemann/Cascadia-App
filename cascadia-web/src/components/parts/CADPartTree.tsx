@@ -66,9 +66,7 @@ export function CADPartTree({
     () =>
       buildPartTree(nodes, {
         hasItemCandidates,
-        candidateItemNumbers: selection.candidates.map(
-          (candidate) => candidate.itemNumber,
-        ),
+        candidates: selection.candidates,
       }),
     [nodes, hasItemCandidates, selection.candidates],
   )
@@ -179,7 +177,11 @@ export function CADPartTree({
   const selectGroup = (item: PartTreeItem): void => {
     const keys = descendantNodeKeys(item)
     if (keys.length > 0) {
-      selection.selectNodes(keys, { id: item.id, label: item.label })
+      selection.selectNodes(keys, {
+        id: item.id,
+        label: item.label,
+        ...(item.candidate ? { candidate: item.candidate } : {}),
+      })
     }
   }
 

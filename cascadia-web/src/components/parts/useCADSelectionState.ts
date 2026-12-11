@@ -73,6 +73,12 @@ export interface CADSelectionGroup {
   id: string
   /** The row's label at the time it was clicked. */
   label: string
+  /**
+   * The PLM item the grouping row itself names (an XREF/assembly row whose
+   * label is a BOM candidate). The menu may open this row's part; it is never
+   * inherited by children, and a synthetic Local parts row has none.
+   */
+  candidate?: CadModelNodeCandidate
 }
 
 interface SelectionSnapshot {

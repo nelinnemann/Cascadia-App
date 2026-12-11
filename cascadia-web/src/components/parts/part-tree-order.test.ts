@@ -220,6 +220,61 @@ describe('buildPartTree', () => {
     expect(bucket.children[0]!.node?.nodeKey).toBe('THING')
   })
 
+  it('keeps each local leaf identity under the structural row candidate', () => {
+    const localA = virtualPart('Local A', {
+      number: '1',
+      rowKey: 'row-a',
+      class: 'local',
+    })
+    const localB = virtualPart('Local B', {
+      number: '2',
+      rowKey: 'row-b',
+      class: 'local',
+    })
+    const nodes = [
+      chainNode('300/Solid3D#A', ['300', 'Solid3D#A'], localA),
+      chainNode('300/Solid3D#B', ['300', 'Solid3D#B'], localB),
+      chainNode('300/Solid3D#U', ['300', 'Solid3D#U'], null, 'unmatched'),
+    ]
+    const xref = itemPart('300', 'XREF 300')
+    const tree = buildPartTree(nodes, {
+      hasItemCandidates: true,
+      candidates: [xref],
+    })
+
+    const structural = tree.roots[0]!
+    expect(structural.label).toBe('300')
+    // The row carries its OWN candidate for the group menu; it is not inherited
+    // from a parent and it is not put on the synthetic Local parts row.
+    expect(structural.candidate).toEqual(xref)
+    const bucket = structural.children.find((child) => child.synthetic)!
+    expect(bucket.synthetic).toBe(true)
+    expect(bucket.candidate).toBeUndefined()
+
+    const localNodeKeys = [
+      '300/Solid3D#A',
+      '300/Solid3D#B',
+      '300/Solid3D#U',
+    ]
+    expect(bucket.children.map((leaf) => leaf.node?.nodeKey)).toEqual(
+      localNodeKeys,
+    )
+    // Grouping moves the rows but never their own resolved part identity.
+    expect(partIdentity(tree.byKey.get('300/Solid3D#A')!.node!)).toBe(
+      partIdentity(nodes[0]!),
+    )
+    expect(partIdentity(tree.byKey.get('300/Solid3D#B')!.node!)).toBe(
+      partIdentity(nodes[1]!),
+    )
+    expect(tree.byKey.get('300/Solid3D#A')!.node!.part).toBe(localA)
+    expect(tree.byKey.get('300/Solid3D#B')!.node!.part).toBe(localB)
+    for (const leaf of bucket.children) {
+      const part = leaf.node?.part ?? null
+      if (part === null) continue
+      expect(partIdentity(leaf.node!)).not.toBeNull()
+    }
+  })
+
   it('gives each xref its own leaf, and none to a pure-xref child', () => {
     const nodes = [
       chainNode('300/Solid3D#1', ['300', 'Solid3D#1'], null, 'unmatched'),

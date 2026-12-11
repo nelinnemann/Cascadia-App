@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { bomRowLabel, isBomRowPart, isPlmPart } from './cad-node-part'
-import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
+import type {
+  CadModelNode,
+  CadModelNodeCandidate,
+} from '@cascadia/commons/vault/cad-nodes'
 
 /**
  * The part tree the viewer's structure panel renders, built from the nodes'
@@ -59,6 +62,13 @@ export interface PartTreeItem {
   resolvedCount: number
   /** Lowercased text a search compares against. */
   matchText: string
+  /**
+   * The PLM item a structural xref/assembly row names, when its label is one
+   * of the assembly's BOM candidates. The row's own identity: a synthetic row
+   * or an unresolved structural row has none, and children never inherit it.
+   * The group menu uses this for Open / Open in new tab.
+   */
+  candidate?: CadModelNodeCandidate
   /** The synthetic "Local parts" bucket, not a path-derived grouping row. */
   synthetic?: boolean
   /**
@@ -308,9 +318,19 @@ export function buildPartTree(
     hasItemCandidates: boolean
     /** Item numbers from `selection.candidates`; case-insensitive. */
     candidateItemNumbers?: Array<string>
+    /**
+     * The BOM candidates themselves. Their item numbers classify xref rows;
+     * the candidate is attached to the structural row so its own menu can open
+     * the part without inheriting identity to its children.
+     */
+    candidates?: Array<CadModelNodeCandidate>
   },
 ): PartTree {
   const { hasItemCandidates } = options
+  const candidateByNumber = new Map<string, CadModelNodeCandidate>()
+  for (const candidate of options.candidates ?? []) {
+    candidateByNumber.set(candidate.itemNumber.trim().toLowerCase(), candidate)
+  }
   let roots: Array<PartTreeItem> = []
   const byId = new Map<string, PartTreeItem>()
   const byKey = new Map<string, PartTreeItem>()
@@ -320,16 +340,19 @@ export function buildPartTree(
     const existing = byId.get(id)
     if (existing) return existing
     const parent = segments.length > 1 ? ensure(segments.slice(0, -1)) : null
+    const label = segments[segments.length - 1] ?? ''
+    const candidate = candidateByNumber.get(label.trim().toLowerCase())
     const item: PartTreeItem = {
       id,
       depth: segments.length - 1,
-      label: segments[segments.length - 1] ?? '',
+      label,
       parentId: parent?.id ?? null,
       node: null,
       children: [],
       partCount: 0,
       resolvedCount: 0,
       matchText: '',
+      ...(candidate ? { candidate } : {}),
     }
     byId.set(id, item)
     if (parent) parent.children.push(item)
@@ -392,11 +415,12 @@ export function buildPartTree(
   // a leaf only for local parts that are not under any xref. An xref with no
   // locals therefore has no leaf. A purely anonymous local-only grouping row
   // disappears and its leaves bubble to the nearest structural parent.
-  const candidateNumbers = new Set(
-    (options.candidateItemNumbers ?? [])
+  const candidateNumbers = new Set([
+    ...(options.candidateItemNumbers ?? [])
       .map((number) => number.trim().toLowerCase())
       .filter((number) => number.length > 0),
-  )
+    ...candidateByNumber.keys(),
+  ])
   const isCandidateGroup = (item: PartTreeItem): boolean =>
     item.node === null &&
     item.synthetic !== true &&

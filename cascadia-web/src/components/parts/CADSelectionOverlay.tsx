@@ -134,7 +134,11 @@ function CADSelectionGroupCaption({
   let title = group.label
   let detail = `${total} ${total === 1 ? 'part' : 'parts'} selected`
   let badge: string | null = null
-  if (uniformPart !== null && isBomRowPart(uniformPart)) {
+  if (group.candidate) {
+    title = `${total} \u00D7 ${group.candidate.itemNumber}`
+    detail = group.candidate.name ?? 'linked parts'
+    badge = 'linked'
+  } else if (uniformPart !== null && isBomRowPart(uniformPart)) {
     title = `${total} \u00D7 ${bomRowLabel(uniformPart)}`
     detail = 'drawing BOM parts'
     badge = 'BOM'
@@ -213,23 +217,27 @@ export function CADSelectionMenu({
     if (group) {
       // A group selection is several parts: linking and copying are one-part
       // operations, so the menu keeps those for a single part. It still can
-      // navigate when the group is ONE part seen many times — an XREF group is
-      // exactly that, because every solid inside the xref resolves to the
-      // xref's item. Mixed groups and drawing-only BOM rows have no page.
+      // navigate when the row itself names a part — an XREF/assembly row
+      // carries its own candidate; a merged row can prove one from its leaves.
+      // Mixed and synthetic rows have no page.
       const keys = new Set(selection.selectedNodeKeys)
       const nodes = selection.nodes.filter((candidate) =>
         keys.has(candidate.nodeKey),
       )
       const { total, uniformPart } = summarizeSelectionGroup(nodes)
-      const groupRoute =
-        uniformPart !== null && isPlmPart(uniformPart)
-          ? getItemDetailPath(uniformPart.itemType, uniformPart.itemId)
-          : null
+      // The group row's own candidate wins; fall back to a uniform member for
+      // merged rows. A synthetic Local parts row has neither.
+      const groupPart =
+        group.candidate ??
+        (uniformPart !== null && isPlmPart(uniformPart) ? uniformPart : null)
+      const groupRoute = groupPart
+        ? getItemDetailPath(groupPart.itemType, groupPart.itemId)
+        : null
       return (
         <ContextMenuContent className="max-w-xs">
           <ContextMenuLabel className="truncate">
-            {groupRoute && uniformPart !== null && isPlmPart(uniformPart)
-              ? `${total} \u00D7 ${uniformPart.itemNumber}`
+            {groupPart
+              ? `${total} \u00D7 ${groupPart.itemNumber}`
               : group.label}
           </ContextMenuLabel>
           <ContextMenuSeparator />
