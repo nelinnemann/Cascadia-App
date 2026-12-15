@@ -251,11 +251,7 @@ describe('buildPartTree', () => {
     expect(bucket.synthetic).toBe(true)
     expect(bucket.candidate).toBeUndefined()
 
-    const localNodeKeys = [
-      '300/Solid3D#A',
-      '300/Solid3D#B',
-      '300/Solid3D#U',
-    ]
+    const localNodeKeys = ['300/Solid3D#A', '300/Solid3D#B', '300/Solid3D#U']
     expect(bucket.children.map((leaf) => leaf.node?.nodeKey)).toEqual(
       localNodeKeys,
     )
@@ -321,12 +317,22 @@ describe('buildPartTree', () => {
     const nodes = [
       // Deliberately scrambled: the tree must not depend on manifest order.
       chainNode('300/Solid3D#A', ['300', 'Solid3D#A'], null, 'unmatched'),
-      chainNode('300/200/Solid3D#N2', ['300', '200', 'Solid3D#N2'], null, 'unmatched'),
+      chainNode(
+        '300/200/Solid3D#N2',
+        ['300', '200', 'Solid3D#N2'],
+        null,
+        'unmatched',
+      ),
       chainNode('300/Solid3D#LINE2', ['300', 'Solid3D#LINE2'], line2),
       chainNode('100/Solid3D#L', ['100', 'Solid3D#L'], null, 'unmatched'),
       chainNode('300/Solid3D#LINE1B', ['300', 'Solid3D#LINE1B'], line1b),
       nodeOf({ nodeKey: 'Solid3D#ROOT', name: 'Solid3D#ROOT', path: [] }),
-      chainNode('300/200/Solid3D#N1', ['300', '200', 'Solid3D#N1'], null, 'unmatched'),
+      chainNode(
+        '300/200/Solid3D#N1',
+        ['300', '200', 'Solid3D#N1'],
+        null,
+        'unmatched',
+      ),
       chainNode('300/Solid3D#LINE1', ['300', 'Solid3D#LINE1'], line1a),
     ]
 
@@ -357,9 +363,7 @@ describe('buildPartTree', () => {
 
     // (c) local parts: BOM line, quantity, then node key as the final tiebreak.
     const bucket300 = xref300.children[1]!
-    expect(
-      bucket300.children.map((child) => child.node?.nodeKey),
-    ).toEqual([
+    expect(bucket300.children.map((child) => child.node?.nodeKey)).toEqual([
       '300/Solid3D#LINE1B',
       '300/Solid3D#LINE1',
       '300/Solid3D#LINE2',
@@ -369,9 +373,9 @@ describe('buildPartTree', () => {
       xref200.children[0]!.children.map((child) => child.node?.nodeKey),
     ).toEqual(['300/200/Solid3D#N1', '300/200/Solid3D#N2'])
     // Root own local part only.
-    expect(
-      tree.roots[2]!.children.map((child) => child.node?.nodeKey),
-    ).toEqual(['Solid3D#ROOT'])
+    expect(tree.roots[2]!.children.map((child) => child.node?.nodeKey)).toEqual(
+      ['Solid3D#ROOT'],
+    )
   })
 })
 

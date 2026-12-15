@@ -3,8 +3,8 @@
 
 import { useMemo, useState } from 'react'
 import { Ban, RotateCcw, Search } from 'lucide-react'
-import type { CADSelectionState } from './useCADSelectionState'
 import { isPlmPart } from './cad-node-part'
+import type { CADSelectionState } from './useCADSelectionState'
 import {
   Badge,
   Button,
@@ -155,20 +155,20 @@ export function CADNodeLinkDialog({
               // Nothing was recorded for a row-derived part, so there is
               // nothing to reset; a link made from it reads as 'manual'.
               node.resolution !== 'bom' && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={selection.isLinking}
-                onClick={() => {
-                  selection.unlinkSelected()
-                  close()
-                }}
-                title="Forget this decision and match by name again"
-              >
-                <RotateCcw className="h-4 w-4 mr-2" />
-                Reset to automatic
-              </Button>
-            )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={selection.isLinking}
+                  onClick={() => {
+                    selection.unlinkSelected()
+                    close()
+                  }}
+                  title="Forget this decision and match by name again"
+                >
+                  <RotateCcw className="h-4 w-4 mr-2" />
+                  Reset to automatic
+                </Button>
+              )}
           </div>
           <Button variant="ghost" size="sm" onClick={close}>
             Cancel

@@ -1,0 +1,12 @@
+-- Adopt upstream #195's one-latest shape: the partial unique index the fork's
+-- 0017 added was a workaround for branch promotion leaving two "latest" rows for
+-- one file. Upstream fixed the writers instead (promotion demotes the replaced
+-- row, flags ride onto the promoted head) and dropped the index; keeping it made
+-- a re-conversion that inserts a new derivative before demoting the old one fail
+-- with a duplicate-key error (the 2026-12-07 regression).
+--
+-- Dropping it does not relax the invariant by itself: the writers and the
+-- promotion path now maintain one latest row per (item, file name,
+-- applicability, branch). IF EXISTS keeps this a no-op on a database that never
+-- had the fork's 0017.
+DROP INDEX IF EXISTS "uq_vault_files_one_latest_main_head";

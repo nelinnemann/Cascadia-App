@@ -523,7 +523,9 @@ export function buildPartTree(
     if (item.node !== null) {
       const part = item.node.part
       if (part) {
-        return isBomRowPart(part) ? (part.itemNumber?.trim() ?? '') : part.itemNumber.trim()
+        return isBomRowPart(part)
+          ? (part.itemNumber?.trim() ?? '')
+          : part.itemNumber.trim()
       }
       return ''
     }
@@ -578,7 +580,9 @@ export function buildPartTree(
     structural.sort(compareStructural)
     for (const item of structural) {
       if (item.node === null) {
-        const buckets = item.children.filter((child) => child.synthetic === true)
+        const buckets = item.children.filter(
+          (child) => child.synthetic === true,
+        )
         const rows = item.children.filter((child) => child.synthetic !== true)
         orderStructural(rows)
         // Assemblies/xrefs first; the local-parts leaf is always last.

@@ -2461,6 +2461,147 @@ const SCENARIOS = [
       )
     },
   },
+
+  {
+    tag: '0019_usage_copy_file_references',
+    name: "a usage copy without files receives its definition's vault-file references",
+    async seed(sql) {
+      // A parent with one live vault file, and four usage copies: one that needs
+      // the references, one that already has its own row, one that is not the
+      // current usage, and one that is soft-deleted.
+      await exec(
+        sql,
+        `
+        ${USERS}
+        insert into items
+          (id, master_id, item_number, revision, item_type, state, created_by, modified_by)
+        values
+          ('${id(1400)}', '${id(1400)}', 'FIX-USAGE-P', 'A', 'Part', 'Preliminary', '${U1}', '${U1}'),
+          ('${id(1401)}', '${id(1401)}', 'FIX-USAGE-COPY', 'A', 'Part', 'Preliminary', '${U1}', '${U1}'),
+          ('${id(1402)}', '${id(1402)}', 'FIX-USAGE-HASFILES', 'A', 'Part', 'Preliminary', '${U1}', '${U1}'),
+          ('${id(1403)}', '${id(1403)}', 'FIX-USAGE-STALE', 'A', 'Part', 'Preliminary', '${U1}', '${U1}'),
+          ('${id(1404)}', '${id(1404)}', 'FIX-USAGE-DELETED', 'A', 'Part', 'Preliminary', '${U1}', '${U1}');
+        update items set usage_of = '${id(1400)}'
+          where id in ('${id(1401)}', '${id(1402)}', '${id(1403)}', '${id(1404)}');
+        update items set is_current = false where id = '${id(1403)}';
+        update items set deleted_at = now() where id = '${id(1404)}';
+        insert into vault_files
+          (id, item_id, file_name, original_file_name, file_size, mime_type,
+           file_hash, storage_path, uploaded_by, file_version, is_latest_version)
+        values
+          ('${id(1410)}', '${id(1400)}', 'PN.dwg', 'PN.dwg', 10, 'image/vnd.dwg',
+           'h1410', 'p/1410', '${U1}', 1, true),
+          ('${id(1411)}', '${id(1402)}', 'own.dwg', 'own.dwg', 10, 'image/vnd.dwg',
+           'h1411', 'p/1411', '${U1}', 1, true);
+      `,
+      )
+    },
+    async assert(sql) {
+      const copied = await one(
+        sql,
+        `select count(*)::int as n from vault_files where item_id = '${id(1401)}'`,
+      )
+      expectEqual(copied.n, 1, 'the usage copy receives exactly one file row')
+      const row = await one(
+        sql,
+        `select file_name, storage_path, file_version, is_latest_version
+           from vault_files where item_id = '${id(1401)}'`,
+      )
+      expectEqual(row.file_name, 'PN.dwg', 'the name is copied')
+      expectEqual(row.storage_path, 'p/1410', 'the storage path is shared')
+      expectEqual(row.file_version, 1, 'the version is copied')
+      expectEqual(row.is_latest_version, true, 'the latest flag is copied')
+
+      for (const [item, why] of [
+        [id(1402), 'a usage that already has files'],
+        [id(1403), 'a usage that is not current'],
+        [id(1404), 'a soft-deleted usage'],
+      ]) {
+        const n = await one(
+          sql,
+          `select count(*)::int as n from vault_files where item_id = '${item}'`,
+        )
+        expectEqual(n.n, item === id(1402) ? 1 : 0, why + ' is left alone')
+      }
+    },
+  },
+
+  {
+    tag: '0021_design_workflow_policies',
+    name: 'the five design workflow columns are copied into the policy map table',
+    async seed(sql) {
+      await exec(
+        sql,
+        `
+        ${USERS}
+        insert into workflow_definitions
+          (id, name, version, workflow_type, definition, lifecycle_type)
+        values
+          ('${id(1500)}', 'ECO workflow', 1, 'strict', '{}'::jsonb, 'Driving'),
+          ('${id(1501)}', 'ECN workflow', 1, 'strict', '{}'::jsonb, 'Driving'),
+          ('${id(1502)}', 'MCO workflow', 1, 'strict', '{}'::jsonb, 'Driving'),
+          ('${id(1503)}', 'Deviation workflow', 1, 'flexible', '{}'::jsonb, 'Driving'),
+          ('${id(1504)}', 'XCO workflow', 1, 'strict', '{}'::jsonb, 'Driving');
+        insert into designs
+          (id, name, code, design_type, created_by, created_at, updated_at,
+           eco_workflow_definition_id, ecn_workflow_definition_id,
+           mco_workflow_definition_id, deviation_workflow_definition_id,
+           xco_workflow_definition_id)
+        values
+          ('${id(1510)}', 'All policies', 'FIX-WP-ALL', 'Engineering', '${U1}', now(), now(),
+           '${id(1500)}', '${id(1501)}', '${id(1502)}', '${id(1503)}', '${id(1504)}'),
+          ('${id(1511)}', 'One policy', 'FIX-WP-ONE', 'Engineering', '${U1}', now(), now(),
+           null, null, null, '${id(1503)}', null),
+          ('${id(1512)}', 'No policies', 'FIX-WP-NONE', 'Engineering', '${U1}', now(), now(),
+           null, null, null, null, null);
+      `,
+      )
+    },
+    async assert(sql) {
+      const rows = await sql.unsafe(
+        `select design_id, change_type, workflow_definition_id, created_by
+           from design_workflow_policies order by design_id, change_type`,
+      )
+      expectEqual(
+        rows.length,
+        6,
+        'five policies for one design, one for the other',
+      )
+      const mapped = new Map(
+        rows.map((r) => [
+          `${r.design_id}:${r.change_type}`,
+          r.workflow_definition_id,
+        ]),
+      )
+      expectEqual(mapped.get(`${id(1510)}:ECO`), id(1500), 'eco column -> ECO')
+      expectEqual(mapped.get(`${id(1510)}:ECN`), id(1501), 'ecn column -> ECN')
+      expectEqual(mapped.get(`${id(1510)}:MCO`), id(1502), 'mco column -> MCO')
+      expectEqual(
+        mapped.get(`${id(1510)}:Deviation`),
+        id(1503),
+        'deviation column -> Deviation',
+      )
+      expectEqual(mapped.get(`${id(1510)}:XCO`), id(1504), 'xco column -> XCO')
+      expectEqual(
+        mapped.get(`${id(1511)}:Deviation`),
+        id(1503),
+        'a single set column copies on its own',
+      )
+      for (const row of rows) {
+        expectEqual(
+          row.created_by,
+          U1,
+          'the design creator owns the policy row',
+        )
+      }
+      const none = await one(
+        sql,
+        `select count(*)::int as n from design_workflow_policies
+          where design_id = '${id(1512)}'`,
+      )
+      expectEqual(none.n, 0, 'a design with no policies gets no rows')
+    },
+  },
 ]
 
 /**

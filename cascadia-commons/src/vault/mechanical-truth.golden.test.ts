@@ -63,7 +63,11 @@ interface GoldenDrawing {
   configuration: string | null
   snapshotRows: Array<SnapshotRow>
   nativeRows: Array<NativeRow>
-  instances: Array<{ component: string; handle: string; parameters: Array<unknown> }>
+  instances: Array<{
+    component: string
+    handle: string
+    parameters: Array<unknown>
+  }>
   nodes: Array<GoldenNode>
   counts: {
     nodes: number
@@ -78,7 +82,11 @@ interface GoldenTruthDrawing {
   sha256: string
   configuration: string | null
   nativeRows: Array<NativeRow>
-  instances: Array<{ component: string; handle: string; parameters: Array<unknown> }>
+  instances: Array<{
+    component: string
+    handle: string
+    parameters: Array<unknown>
+  }>
 }
 
 interface GoldenFixture {
@@ -89,19 +97,30 @@ interface GoldenFixture {
 
 const fixture = fixtureJson as unknown as GoldenFixture
 
-const rowForPath = (rows: Array<NativeRow>, path: Array<string>): NativeRow | undefined =>
+const rowForPath = (
+  rows: Array<NativeRow>,
+  path: Array<string>,
+): NativeRow | undefined =>
   rows.find((row) =>
-    row.entities.some((entity) => entity.handles.some((handle) => path.includes(handle))),
+    row.entities.some((entity) =>
+      entity.handles.some((handle) => path.includes(handle)),
+    ),
   )
 
-const classOf = (row: NativeRow): 'local' | 'xref' => (row.xref ? 'xref' : 'local')
+const classOf = (row: NativeRow): 'local' | 'xref' =>
+  row.xref ? 'xref' : 'local'
 
 describe('mechanical truth golden fixture', () => {
   it('contains all six captured drawings and an explicit BOM configuration', () => {
     expect(fixture.schema).toBe(1)
-    expect(Object.keys(fixture.drawings).sort()).toEqual(
-      ['10271', '10272', '10284', '10292', '10293', 'PN-010331'],
-    )
+    expect(Object.keys(fixture.drawings).sort()).toEqual([
+      '10271',
+      '10272',
+      '10284',
+      '10292',
+      '10293',
+      'PN-010331',
+    ])
     for (const drawing of Object.values(fixture.drawings)) {
       // The native read must be the Include-other (Mode=3) configuration; a
       // missing configuration line would make rows=0 ambiguous.
@@ -121,9 +140,16 @@ describe('mechanical truth golden fixture', () => {
       expect(truth, `${drawingName} truth rows`).toBeDefined()
       for (const snapshotRow of drawing.snapshotRows) {
         const nativeRow = rowForPath(truth.nativeRows, snapshotRow.paths[0]!)
-        expect(nativeRow, `${drawingName} ${snapshotRow.name} ${snapshotRow.paths}`).toBeDefined()
-        expect(nativeRow!.name, `${drawingName} ${snapshotRow.paths}`).toBe(snapshotRow.name)
-        expect(classOf(nativeRow!), `${drawingName} ${snapshotRow.paths}`).toBe(snapshotRow.class)
+        expect(
+          nativeRow,
+          `${drawingName} ${snapshotRow.name} ${snapshotRow.paths}`,
+        ).toBeDefined()
+        expect(nativeRow!.name, `${drawingName} ${snapshotRow.paths}`).toBe(
+          snapshotRow.name,
+        )
+        expect(classOf(nativeRow!), `${drawingName} ${snapshotRow.paths}`).toBe(
+          snapshotRow.class,
+        )
       }
     }
   })
@@ -138,7 +164,9 @@ describe('mechanical truth golden fixture', () => {
       ).toBe(true)
       expect(
         truth.nativeRows.some((row) =>
-          row.entities.some((entity) => entity.handles.includes(instance.handle)),
+          row.entities.some((entity) =>
+            entity.handles.includes(instance.handle),
+          ),
         ),
         `instance handle 10271 ${instance.handle}`,
       ).toBe(true)
@@ -149,8 +177,13 @@ describe('mechanical truth golden fixture', () => {
     for (const [drawingName, drawing] of Object.entries(fixture.drawings)) {
       for (const node of drawing.nodes) {
         if (node.rule !== 'geometry-container-suffix') continue
-        expect(node.rowPath, `${drawingName} ${node.nodeKey} row path`).toBeDefined()
-        expect(node.handles.slice(0, node.rowPath!.length)).toEqual(node.rowPath)
+        expect(
+          node.rowPath,
+          `${drawingName} ${node.nodeKey} row path`,
+        ).toBeDefined()
+        expect(node.handles.slice(0, node.rowPath!.length)).toEqual(
+          node.rowPath,
+        )
         const extraPath = node.path.slice(node.rowPath!.length)
         expect(extraPath.length).toBeGreaterThan(0)
         expect(
@@ -165,15 +198,20 @@ describe('mechanical truth golden fixture', () => {
     for (const [drawingName, drawing] of Object.entries(fixture.drawings)) {
       for (const node of drawing.nodes) {
         if (node.rule === 'unmatched') {
-          expect(node.truthName, `${drawingName} ${node.nodeKey}`).toBeUndefined()
+          expect(
+            node.truthName,
+            `${drawingName} ${node.nodeKey}`,
+          ).toBeUndefined()
           continue
         }
         expect(node.truthName, `${drawingName} ${node.nodeKey}`).toBeTruthy()
-        expect(node.snapshotName, `${drawingName} ${node.nodeKey}`).toBe(node.truthName)
-        // The truth row's own handle must be in the row path the node matched.
-        const truthRow = fixture.truthRows[node.truthOwner ?? drawingName]?.nativeRows.find(
-          (row) => row.number === node.truthNumber,
+        expect(node.snapshotName, `${drawingName} ${node.nodeKey}`).toBe(
+          node.truthName,
         )
+        // The truth row's own handle must be in the row path the node matched.
+        const truthRow = fixture.truthRows[
+          node.truthOwner ?? drawingName
+        ]?.nativeRows.find((row) => row.number === node.truthNumber)
         if (truthRow && node.truthOwner === drawingName) {
           expect(
             truthRow.entities.some((entity) =>
@@ -195,7 +233,9 @@ describe('mechanical truth golden fixture', () => {
       rules: { 'geometry-container-suffix': 34, unmatched: 13 },
     })
     const matchedNames = new Set(
-      drawing.nodes.filter((node) => node.rule !== 'unmatched').map((node) => node.truthName),
+      drawing.nodes
+        .filter((node) => node.rule !== 'unmatched')
+        .map((node) => node.truthName),
     )
     expect([...matchedNames].sort()).toEqual(
       ['ISO 657-RECT PIPE', 'ISO 657-SQ PIPE'].sort(),
@@ -203,9 +243,19 @@ describe('mechanical truth golden fixture', () => {
     const unmatched = drawing.nodes.filter((node) => node.rule === 'unmatched')
     expect(unmatched.map((node) => node.nodeKey).sort()).toEqual(
       [
-        'Solid3D#825', 'Solid3D#826', 'Solid3D#827', 'Solid3D#82E',
-        'Solid3D#82F', 'Solid3D#830', 'Solid3D#831', 'Solid3D#835',
-        'Solid3D#264B', 'Solid3D#264C', 'Solid3D#2658', 'Solid3D#2659', 'Solid3D#265A',
+        'Solid3D#825',
+        'Solid3D#826',
+        'Solid3D#827',
+        'Solid3D#82E',
+        'Solid3D#82F',
+        'Solid3D#830',
+        'Solid3D#831',
+        'Solid3D#835',
+        'Solid3D#264B',
+        'Solid3D#264C',
+        'Solid3D#2658',
+        'Solid3D#2659',
+        'Solid3D#265A',
       ].sort(),
     )
   })

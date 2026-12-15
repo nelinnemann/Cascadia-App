@@ -148,6 +148,27 @@
       "when": 1796995451421,
       "tag": "0020_derivative_provenance",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0021_design_workflow_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797300001000,
+      "tag": "0022_derivative_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797300002000,
+      "tag": "0023_drop_vault_latest_unique_index",
+      "breakpoints": true
     }
   ]
 }

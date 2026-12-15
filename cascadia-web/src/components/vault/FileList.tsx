@@ -52,6 +52,7 @@ import { useInvalidateResources } from '@/query'
 import { itemFilesQuery } from '@/query/options/item-files'
 import { FileCategoryMenu } from '@/components/vault/FileCategoryMenu'
 import { FilePreviewDialog } from '@/components/vault/FilePreviewDialog'
+import { orderFilesForDisplay } from '@/components/vault/file-order'
 import { FileApplicabilityPicker } from '@/components/vault/FileApplicabilityPicker'
 import { OptionConditionChips } from '@/components/variants/OptionConditionChips'
 import { Slot } from '@/ui/slot-registry'
@@ -104,7 +105,9 @@ const isNativeCadFile = (file: FileRecord): boolean =>
  * and every STEP/GLB/PDF beside it was generated from it — with the newest native version winning
  * among its own versions. Only an item with no native file falls back to the stored flag.
  */
-export const displayPrimaryFileId = (files: Array<FileRecord>): string | null => {
+export const displayPrimaryFileId = (
+  files: Array<FileRecord>,
+): string | null => {
   const natives = files.filter(isNativeCadFile)
   if (natives.length > 0) {
     const latest = natives.filter((file) => file.isLatestVersion)
@@ -136,6 +139,45 @@ const compareFilesForDisplay = (a: FileRecord, b: FileRecord): number => {
   return String(a.originalFileName).localeCompare(String(b.originalFileName))
 }
 
+/**
+ * What the file list shows: the order of the rows and which of them are
+ * marked `Primary`.
+ *
+ * Adoption rule (approved 2026-12-14): when the listed set contains **any**
+ * provenance link, the derivative chain is the authority — the PR #203
+ * source-first order and every primary it resolves (a chain's root, which may
+ * be the native file; several roots for variant files). Only a set with **no**
+ * provenance at all (legacy rows written before the link existed) falls back to
+ * the fork's native-first display rule, so the exported-GLB `isPrimaryModel`
+ * flag cannot hide the DWG the workshop opens.
+ *
+ * The test for provenance must be over the whole set, not over a resolved
+ * primary: a root (native/part) carries no link by definition, so testing the
+ * primary row itself would send every normal native→STEP→GLB chain down the
+ * legacy branch.
+ */
+export function fileListPresentation(files: Array<FileRecord>): {
+  orderedFiles: Array<FileRecord>
+  primaryIds: Set<string>
+} {
+  const hasProvenance = files.some((file) =>
+    Boolean(file.derivativeSourceFileId),
+  )
+  if (hasProvenance) {
+    const sourceFirst = orderFilesForDisplay(files)
+    return {
+      orderedFiles: sourceFirst.files,
+      primaryIds: sourceFirst.primaryIds,
+    }
+  }
+
+  const displayPrimaryId = displayPrimaryFileId(files)
+  return {
+    orderedFiles: files.slice().sort(compareFilesForDisplay),
+    primaryIds: displayPrimaryId ? new Set([displayPrimaryId]) : new Set(),
+  }
+}
+
 export interface FileRecord {
   id: string
   itemId: string
@@ -155,6 +197,8 @@ export interface FileRecord {
   categorySource?: string
   isPrimaryModel?: boolean
   isItemThumbnail?: boolean
+  /** The file this one was derived from. */
+  derivativeSourceFileId?: string | null
 }
 
 interface FileListProps {
@@ -226,10 +270,9 @@ export function FileList({
         applicabilityMatches(file.applicability, selectedMake.selections),
       )
     : files
-  const orderedFiles = effectiveFiles.slice().sort(compareFilesForDisplay)
-  // Which row the list calls "primary". The stored `isPrimaryModel` flag is not the answer for
-  // items whose rows mark the GLB: see displayPrimaryFileId.
-  const displayPrimaryId = displayPrimaryFileId(effectiveFiles)
+  // Approved rule: provenance anywhere in the set makes the derivative chain
+  // authoritative; only a set with no provenance at all uses the fork fallback.
+  const { orderedFiles, primaryIds } = fileListPresentation(effectiveFiles)
 
   const loadFiles = () => invalidate('files')
 
@@ -447,8 +490,9 @@ export function FileList({
       'catdrawing',
     ].includes(extension)
     const is3dDerivative = VIEWABLE_3D_EXTENSIONS.includes(extension)
-    const isPrimaryRow =
-      displayPrimaryId !== null && file.id === displayPrimaryId
+    // Primary is resolved from the derivative chain (#203); the fork's
+    // native-first display rule fed primaryIds above for legacy rows.
+    const isPrimaryRow = primaryIds.has(file.id)
 
     let label: string | null = null
     let variant: 'default' | 'secondary' | 'outline' | 'success' = 'secondary'

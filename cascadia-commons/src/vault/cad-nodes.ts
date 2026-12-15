@@ -206,9 +206,10 @@ const HANDLE_PATTERN = /^[0-9A-F]{1,16}$/
 export function normalizeHandle(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const text = value.trim()
-  const bare = text.startsWith('Handle(') && text.endsWith(')')
-    ? text.slice('Handle('.length, -1)
-    : text
+  const bare =
+    text.startsWith('Handle(') && text.endsWith(')')
+      ? text.slice('Handle('.length, -1)
+      : text
   const upper = bare.replace(/^0x/i, '').toUpperCase()
   return HANDLE_PATTERN.test(upper) ? upper : null
 }
@@ -496,9 +497,7 @@ export function matchNestedLocalRowPath(
       }
     }
   }
-  return best && bestPath && !ambiguous
-    ? { row: best, path: bestPath }
-    : null
+  return best && bestPath && !ambiguous ? { row: best, path: bestPath } : null
 }
 
 /** Row-only form of {@link matchNestedLocalRowPath}. */
@@ -664,19 +663,23 @@ export function bomRowDisplayName(row: BomSnapshotRow): string {
 
   if (row.class === 'local') {
     const genericName = isGenericStandardName(name)
-    const sizeBase = genericName ? normalizeSizeDesignation(properties?.Size) : ''
-    const base =
-      sizeBase !== '' ? sizeBase : name !== '' ? name : number
+    const sizeBase = genericName
+      ? normalizeSizeDesignation(properties?.Size)
+      : ''
+    const base = sizeBase !== '' ? sizeBase : name !== '' ? name : number
     // Qualification 3: the generic designation was resolved to a Size, so the
     // row is a profile/pipe even though it has no ProfileLength/Category.
     const qualifies = isProfileOrPipeRow(properties) || sizeBase !== ''
-    return qualifies ? `${base}${bomRowLengthSuffixes(properties).join('')}` : base
+    return qualifies
+      ? `${base}${bomRowLengthSuffixes(properties).join('')}`
+      : base
   }
 
   if (row.class === 'library') {
     const itemNumber = row.itemNumber?.trim() ?? ''
     const itemName = row.itemName?.trim() ?? ''
-    const base = itemNumber !== '' ? itemNumber : itemName !== '' ? itemName : fallback
+    const base =
+      itemNumber !== '' ? itemNumber : itemName !== '' ? itemName : fallback
     return isProfileOrPipeRow(properties)
       ? `${base}${bomRowLengthSuffixes(properties).join('')}`
       : base

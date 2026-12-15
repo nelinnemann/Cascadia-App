@@ -298,6 +298,29 @@ describe('storeGeneratedFile — derivative provenance and supersede', () => {
     expect(all[0]?.fileSize).toBe(retriedData.length)
     expect(all[0]?.derivativeSourceFileId).toBe(SOURCE.sourceFileId)
   })
+
+  it('writes no provenance for a generated file with no source', async () => {
+    // A generated thumbnail is stored through the same path but is not a
+    // conversion output; it must record no source rather than invent one.
+    await storeGeneratedFile({
+      itemId,
+      branchId: null,
+      storagePath: 'cad-output/job-1/thumbnail.png',
+      fileName: 'thumbnail.png',
+      mimeType: 'image/png',
+      fileCategory: 'thumbnail',
+      data: Buffer.from('png bytes'),
+      uploadedBy: user.id,
+      applicability: null,
+      metadata: {},
+      storage,
+    })
+
+    const all = await rows('thumbnail.png')
+    expect(all).toHaveLength(1)
+    expect(all[0]?.derivativeSourceFileId).toBeNull()
+    expect(all[0]?.derivativeConverter).toBeNull()
+  })
 })
 
 describe('derivativeSourceLabel', () => {

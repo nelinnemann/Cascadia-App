@@ -40,3 +40,11 @@ cascadia-app/drizzle/meta/
 # directory via the .gitignore pytest drops inside it; Prettier does not
 # read that one.
 .pytest_cache/
+
+# Vendored third-party code (fork CAD line): it keeps its own formatting and
+# licence; the AGPL header gate skips it too and THIRD-PARTY-NOTICES records it.
+cascadia-workers-dwg/vendor/
+
+# Machine-written mechanical golden fixtures: large JSON compared as data, not
+# hand-edited source, so formatting churn would obscure the real diff.
+cascadia-commons/src/vault/fixtures/

@@ -60,7 +60,14 @@ function candidateFiles() {
     ['ls-files', '--cached', '--others', '--exclude-standard'],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   )
-  return out.split('\n').filter(Boolean).map(normalize)
+  // Vendored third-party code keeps its own licence (recorded in the
+  // THIRD-PARTY-NOTICES gate); stamping it with our AGPL header would misstate
+  // its provenance, so the header gate skips it.
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map(normalize)
+    .filter((path) => !path.includes('/vendor/'))
 }
 
 /**

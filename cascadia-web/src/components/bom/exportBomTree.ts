@@ -123,7 +123,7 @@ export function exportBomTreeToCsv(
   const includeCad = cadBomRows.length > 0
   const cadPropertyColumns = includeCad
     ? Array.from(
-        new Set(cadBomRows.flatMap((row) => Object.keys(row.properties ?? {}))),
+        new Set(cadBomRows.flatMap((row) => Object.keys(row.properties))),
       )
         .filter((key) => !['Name', 'Type', 'Qty', 'Quantity'].includes(key))
         .sort((left, right) => left.localeCompare(right))
@@ -156,7 +156,7 @@ export function exportBomTreeToCsv(
 
   const cadProperties = (row: CadBomCsvRow): Array<string> =>
     cadPropertyColumns.map((key) => {
-      const value = row.properties?.[key]
+      const value = row.properties[key]
       return value == null ? '' : String(value)
     })
 

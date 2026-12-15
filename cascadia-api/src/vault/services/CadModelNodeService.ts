@@ -152,7 +152,10 @@ export class CadModelNodeService {
     // copy the BOM edge targets, so the owner chain is resolved before the
     // `<dwg>.bom.json` lookup - the same rule the connector follows for files.
     type LoadedNestedSnapshot = { snapshot: BomSnapshot; ownerItemId: string }
-    const nestedSnapshots = new Map<string, Promise<LoadedNestedSnapshot | null>>()
+    const nestedSnapshots = new Map<
+      string,
+      Promise<LoadedNestedSnapshot | null>
+    >()
     let nestedLookups = 0
     const loadNestedSnapshot = (
       itemId: string,
@@ -303,7 +306,10 @@ export class CadModelNodeService {
 
       // The xref row's exact item number is the only way to find the drawing
       // to open. No candidate = do not guess a filename or a part.
-      const nestedCandidate = matchSnapshotRowCandidate(ancestor.row, candidates)
+      const nestedCandidate = matchSnapshotRowCandidate(
+        ancestor.row,
+        candidates,
+      )
       if (!nestedCandidate) return null
 
       const nested = await loadSnapshot(nestedCandidate.itemId)
@@ -330,9 +336,8 @@ export class CadModelNodeService {
   ): CadModelNodePartResolution {
     // A local line is CAD-only by definition: its name/properties are the
     // identity, even if a stray itemNumber cell is present.
-    const matched = row.class === 'local'
-      ? null
-      : matchSnapshotRowCandidate(row, candidates)
+    const matched =
+      row.class === 'local' ? null : matchSnapshotRowCandidate(row, candidates)
     if (matched) {
       return { part: toNodePart(matched), resolution: 'handle' }
     }
@@ -606,4 +611,3 @@ export class CadModelNodeService {
     return new Map(rows.map((row) => [row.nodeKey, row.partMasterId]))
   }
 }
-

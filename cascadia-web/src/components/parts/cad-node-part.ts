@@ -25,8 +25,6 @@ export function isBomRowPart(
   part: CadModelNode['part'] | undefined,
 ): part is CadModelNodeBomRowPart {
   return part !== null && part !== undefined && 'kind' in part
-    ? part.kind === 'bomRow'
-    : false
 }
 
 export function isPlmPart(

@@ -144,8 +144,12 @@ describe('parseBomSnapshot', () => {
 
   it('tolerates malformed, absent or wrong-version snapshots', () => {
     expect(parseBomSnapshot('not json')).toBeNull()
-    expect(parseBomSnapshot(JSON.stringify({ schemaVersion: 2, rows: [] }))).toBeNull()
-    expect(parseBomSnapshot(JSON.stringify({ schemaVersion: 1, rows: [] }))).toBeNull()
+    expect(
+      parseBomSnapshot(JSON.stringify({ schemaVersion: 2, rows: [] })),
+    ).toBeNull()
+    expect(
+      parseBomSnapshot(JSON.stringify({ schemaVersion: 1, rows: [] })),
+    ).toBeNull()
     expect(
       parseBomSnapshot(
         JSON.stringify({
@@ -191,8 +195,16 @@ describe('handleJoinRow', () => {
 describe('findXrefAncestorRow', () => {
   const rows = [
     row('local', [['499']]),
-    { ...row('10290', [['3825E']]), class: 'xref' as const, itemNumber: '10290' },
-    { ...row('10287', [['3825E', '84C']]), class: 'xref' as const, itemNumber: '10287' },
+    {
+      ...row('10290', [['3825E']]),
+      class: 'xref' as const,
+      itemNumber: '10290',
+    },
+    {
+      ...row('10287', [['3825E', '84C']]),
+      class: 'xref' as const,
+      itemNumber: '10287',
+    },
   ]
 
   it('returns the nearest xref row and the remaining suffix', () => {
@@ -224,8 +236,9 @@ describe('matchNestedSnapshotRow', () => {
 
   it('returns null for an empty suffix or ambiguous exact path', () => {
     expect(matchNestedSnapshotRow([], nestedRows)).toBeNull()
-    expect(matchNestedSnapshotRow(['6F'], [row('a', [['6F']]), row('b', [['6F']])]))
-      .toBeNull()
+    expect(
+      matchNestedSnapshotRow(['6F'], [row('a', [['6F']]), row('b', [['6F']])]),
+    ).toBeNull()
   })
 })
 
@@ -380,7 +393,9 @@ describe('normalizeSizeDesignation', () => {
 
   it('keeps a real decimal but drops a trailing .0 per dimension', () => {
     expect(normalizeSizeDesignation('SHS40 X 40 X 3.2')).toBe('SHS40x40x3.2')
-    expect(normalizeSizeDesignation('SHS100 X 100 X 10.0')).toBe('SHS100x100x10')
+    expect(normalizeSizeDesignation('SHS100 X 100 X 10.0')).toBe(
+      'SHS100x100x10',
+    )
   })
 
   it('folds the multiplication sign and returns blank for no size', () => {
@@ -439,9 +454,9 @@ describe('isGenericStandardName', () => {
 
 describe('bomRowLengthSuffixes', () => {
   it('appends the raw millimetre length without a unit', () => {
-    expect(
-      bomRowLengthSuffixes({ Length: '3500', LengthUnit: 'mm' }),
-    ).toEqual(['-L3500'])
+    expect(bomRowLengthSuffixes({ Length: '3500', LengthUnit: 'mm' })).toEqual([
+      '-L3500',
+    ])
     // A missing unit means the implicit millimetre of the CAD line.
     expect(bomRowLengthSuffixes({ Length: '1928' })).toEqual(['-L1928'])
   })
@@ -514,7 +529,11 @@ describe('bomRowDisplayName', () => {
     // the size is the identity and the length the instance.
     expect(
       bomRowDisplayName(
-        localRow({ Size: 'SHS80 X 80 X 4.0', Length: '3500', LengthUnit: 'mm' }),
+        localRow({
+          Size: 'SHS80 X 80 X 4.0',
+          Length: '3500',
+          LengthUnit: 'mm',
+        }),
       ),
     ).toBe('SHS80x80x4-L3500')
     expect(
@@ -530,7 +549,9 @@ describe('bomRowDisplayName', () => {
 
   it('uses the normalised size alone when the row carries no length', () => {
     expect(
-      bomRowDisplayName(localRow({ Size: 'SHS80 X 80 X 4.0', LengthUnit: 'mm' })),
+      bomRowDisplayName(
+        localRow({ Size: 'SHS80 X 80 X 4.0', LengthUnit: 'mm' }),
+      ),
     ).toBe('SHS80x80x4')
   })
 
@@ -605,7 +626,9 @@ describe('bomRowDisplayName', () => {
     // Without a Size the generic designation cannot become a profile label, so
     // no length suffix qualifies either.
     expect(
-      bomRowDisplayName(localRow({ Length: '3500' }, { name: '', number: '7' })),
+      bomRowDisplayName(
+        localRow({ Length: '3500' }, { name: '', number: '7' }),
+      ),
     ).toBe('7')
     expect(
       bomRowDisplayName(localRow({ Material: 'S235JR' }, { name: '10290' })),
@@ -715,9 +738,9 @@ describe('bomRowDisplayName', () => {
   })
 
   it('falls back to the number when the row has no name', () => {
-    expect(
-      bomRowDisplayName({ name: '', number: '9', paths: [['4F1']] }),
-    ).toBe('9')
+    expect(bomRowDisplayName({ name: '', number: '9', paths: [['4F1']] })).toBe(
+      '9',
+    )
   })
 })
 
@@ -785,7 +808,11 @@ describe('bomRowPart', () => {
   })
 
   it('omits the cells the row does not carry', () => {
-    const { part } = bomRowPart({ number: '10', name: 'SOLID', paths: [['499']] })
+    const { part } = bomRowPart({
+      number: '10',
+      name: 'SOLID',
+      paths: [['499']],
+    })
     expect(part).toEqual({
       kind: 'bomRow',
       name: 'SOLID',
@@ -807,7 +834,9 @@ describe('nested-node resolver fixtures', () => {
       nodeOf('10290', { handles: ['3825E'] }),
       contextOf({
         candidates: [candidate],
-        snapshot: snapshotOf([rowOf({ name: '10290', itemNumber: '10290', paths: [['3825E']] })]),
+        snapshot: snapshotOf([
+          rowOf({ name: '10290', itemNumber: '10290', paths: [['3825E']] }),
+        ]),
       }),
     )
     expect(result.resolution).toBe('handle')
@@ -819,7 +848,9 @@ describe('nested-node resolver fixtures', () => {
       nodeOf('10290/10284/Solid3D#5CAD', { handles: ['3825E', '891', '5CAD'] }),
       contextOf({
         candidates: [candidate],
-        snapshot: snapshotOf([rowOf({ name: '10290', itemNumber: '10290', paths: [['3825E']] })]),
+        snapshot: snapshotOf([
+          rowOf({ name: '10290', itemNumber: '10290', paths: [['3825E']] }),
+        ]),
       }),
     )
     expect(result.resolution).toBe('unmatched')
@@ -830,13 +861,24 @@ describe('nested-node resolver fixtures', () => {
     // Root drawing 10272: 10290 is an xref row at 3825E. Its own snapshot says
     // 10287 is an xref row at A55. 10287's snapshot has the local row 6286.
     const rootRows = [
-      { ...row('10290', [['3825E']]), class: 'xref' as const, itemNumber: '10290' },
+      {
+        ...row('10290', [['3825E']]),
+        class: 'xref' as const,
+        itemNumber: '10290',
+      },
     ]
     const nested10290 = snapshotOf([
-      { ...row('10287', [['A55']]), class: 'xref' as const, itemNumber: '10287' },
+      {
+        ...row('10287', [['A55']]),
+        class: 'xref' as const,
+        itemNumber: '10287',
+      },
     ])
     const nested10287 = snapshotOf([
-      { ...row('L Askeflange Askeudløb M8 2000mm_1', [['6286']]), class: 'local' as const },
+      {
+        ...row('L Askeflange Askeudløb M8 2000mm_1', [['6286']]),
+        class: 'local' as const,
+      },
     ])
     const handles = ['3825E', 'A55', '6286']
 
@@ -850,15 +892,25 @@ describe('nested-node resolver fixtures', () => {
 
     const row6286 = matchNestedSnapshotRow(second!.suffix, nested10287.rows)
     expect(row6286).not.toBeNull()
-    expect(bomRowDisplayName(row6286!)).toBe('L Askeflange Askeudløb M8 2000mm_1')
+    expect(bomRowDisplayName(row6286!)).toBe(
+      'L Askeflange Askeudløb M8 2000mm_1',
+    )
   })
 
   it('leaves a nested node unnamed when no row matches', () => {
     const rootRows = [
-      { ...row('10290', [['3825E']]), class: 'xref' as const, itemNumber: '10290' },
+      {
+        ...row('10290', [['3825E']]),
+        class: 'xref' as const,
+        itemNumber: '10290',
+      },
     ]
     const nested = snapshotOf([
-      { ...row('10287', [['A55']]), class: 'xref' as const, itemNumber: '10287' },
+      {
+        ...row('10287', [['A55']]),
+        class: 'xref' as const,
+        itemNumber: '10287',
+      },
     ])
     const first = findXrefAncestorRow(['3825E', 'A55', '6286'], rootRows)
     expect(first).not.toBeNull()
