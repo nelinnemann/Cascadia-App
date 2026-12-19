@@ -1,5 +1,5 @@
 {
-  "id": "58c7be60-bb46-4a32-b162-3061440c6170",
+  "id": "5024c9f1-3e29-464e-ab7a-26731122139d",
   "prevId": "bb63ebc3-3146-4ee0-9598-136d4034a6f1",
   "version": "7",
   "dialect": "postgresql",
@@ -744,6 +744,36 @@
           "primaryKey": false,
           "notNull": false
         },
+        "eco_workflow_definition_id": {
+          "name": "eco_workflow_definition_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ecn_workflow_definition_id": {
+          "name": "ecn_workflow_definition_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mco_workflow_definition_id": {
+          "name": "mco_workflow_definition_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deviation_workflow_definition_id": {
+          "name": "deviation_workflow_definition_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "xco_workflow_definition_id": {
+          "name": "xco_workflow_definition_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "default_branch_id": {
           "name": "default_branch_id",
           "type": "uuid",
@@ -966,6 +996,71 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "designs_eco_workflow_definition_id_workflow_definitions_id_fk": {
+          "name": "designs_eco_workflow_definition_id_workflow_definitions_id_fk",
+          "tableFrom": "designs",
+          "tableTo": "workflow_definitions",
+          "columnsFrom": [
+            "eco_workflow_definition_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "designs_ecn_workflow_definition_id_workflow_definitions_id_fk": {
+          "name": "designs_ecn_workflow_definition_id_workflow_definitions_id_fk",
+          "tableFrom": "designs",
+          "tableTo": "workflow_definitions",
+          "columnsFrom": [
+            "ecn_workflow_definition_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "designs_mco_workflow_definition_id_workflow_definitions_id_fk": {
+          "name": "designs_mco_workflow_definition_id_workflow_definitions_id_fk",
+          "tableFrom": "designs",
+          "tableTo": "workflow_definitions",
+          "columnsFrom": [
+            "mco_workflow_definition_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "designs_deviation_workflow_definition_id_workflow_definitions_id_fk": {
+          "name": "designs_deviation_workflow_definition_id_workflow_definitions_id_fk",
+          "tableFrom": "designs",
+          "tableTo": "workflow_definitions",
+          "columnsFrom": [
+            "deviation_workflow_definition_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "designs_xco_workflow_definition_id_workflow_definitions_id_fk": {
+          "name": "designs_xco_workflow_definition_id_workflow_definitions_id_fk",
+          "tableFrom": "designs",
+          "tableTo": "workflow_definitions",
+          "columnsFrom": [
+            "xco_workflow_definition_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
           "onUpdate": "no action"
         },
         "designs_default_branch_id_branches_id_fk": {
