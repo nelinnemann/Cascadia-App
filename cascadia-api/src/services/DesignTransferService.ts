@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 import { BRANCH_TYPES } from '@cascadia/commons/versioning/branch-types'
 import { db } from '../db'
 import {
@@ -78,16 +78,20 @@ export class DesignTransferService {
    * Eligibility (each refusal carries a stable code):
    * - a root definition (`usage_of` null),
    * - Draft (not released lineage),
-   * - no live branch/ECO membership and no checkout held,
-   * - no incoming BOM relationships, no usages, no live cross-design
-   *   references naming it,
+   * - no live branch/ECO membership and no checkout held (the item itself, and
+   *   — under `childPolicy: 'detach'` — any outgoing BOM child),
+   * - incoming BOM parents must stay in scope: a Library target, or every
+   *   parent already in the target design (`MOVE_DESIGN_PARENT_OUT_OF_SCOPE`),
+   * - no usages; cross-design references naming it are kept and re-pointed, but
+   *   a reference already held by the target design is refused
+   *   (`MOVE_DESIGN_REFERENCE_SAME_DESIGN`),
    * - source and target in the same program,
    * - target design exists, is not archived, has a `main` branch and admits
    *   the item (its branch-protection verdict),
    * - target has no `(itemNumber, revision, itemType)` collision.
    *
    * The whole write is one transaction: a failure at any step rolls the move,
-   * the edge detach and the event log back together.
+   * the edge detach, the reference re-point and the event log back together.
    */
   static async moveDesign(
     itemId: string,
@@ -318,11 +322,17 @@ export class DesignTransferService {
       })
     }
 
-    // Nothing may point at this definition in a way a move would strand: an
-    // incoming BOM line (a parent's assembly would keep pointing at a version
-    // whose design moved), a usage copy, or a live cross-design reference.
+    // Incoming BOM edges: the item is used as a child by one or more parents.
+    // The move keeps those edges untouched (they point at the same item id), so
+    // it is valid when the destination keeps every parent in scope: a Library
+    // target (globally reachable), or every parent already in the target
+    // design. Otherwise a parent's assembly would keep a line to a version that
+    // has left its design's scope.
     const incomingBom = await db
-      .select({ id: itemRelationships.id })
+      .select({
+        id: itemRelationships.id,
+        sourceId: itemRelationships.sourceId,
+      })
       .from(itemRelationships)
       .where(
         and(
@@ -330,19 +340,27 @@ export class DesignTransferService {
           eq(itemRelationships.relationshipType, 'BOM'),
         ),
       )
-      .limit(1)
-    if (incomingBom.length > 0) {
-      throw new ValidationError(
-        `Item '${item.itemNumber}' is a BOM child of another item; remove the parent's line first`,
-        [
-          {
-            field: 'itemId',
-            message: 'item has incoming BOM relationships',
-            code: 'MOVE_DESIGN_HAS_INCOMING_BOM',
-          },
-        ],
-        { operation: 'moveDesign', itemId },
-      )
+    if (incomingBom.length > 0 && targetDesign.designType !== 'Library') {
+      const parentIds = [...new Set(incomingBom.map((e) => e.sourceId))]
+      const parentsInTarget = await db
+        .select({ id: items.id })
+        .from(items)
+        .where(
+          and(inArray(items.id, parentIds), eq(items.designId, targetDesignId)),
+        )
+      if (parentsInTarget.length < parentIds.length) {
+        throw new ValidationError(
+          `Item '${item.itemNumber}' is a BOM child of an item in another design; move it into that design or a Library design`,
+          [
+            {
+              field: 'itemId',
+              message: 'a BOM parent is outside the target design',
+              code: 'MOVE_DESIGN_PARENT_OUT_OF_SCOPE',
+            },
+          ],
+          { operation: 'moveDesign', itemId },
+        )
+      }
     }
 
     const usages = await db
@@ -364,19 +382,27 @@ export class DesignTransferService {
       )
     }
 
+    // Live cross-design references naming this item are kept, not refused: the
+    // move re-points their denormalized sourceDesignId to the new owning design
+    // in the same transaction. The one refusal is a reference already held by
+    // the target design — moving the item there would turn it into a
+    // same-design reference (the item would be "referenced by" the design it
+    // now lives in).
     const references = await db
-      .select({ id: designCrossReferences.id })
+      .select({
+        id: designCrossReferences.id,
+        referencingDesignId: designCrossReferences.referencingDesignId,
+      })
       .from(designCrossReferences)
       .where(eq(designCrossReferences.referencedItemId, itemId))
-      .limit(1)
-    if (references.length > 0) {
+    if (references.some((r) => r.referencingDesignId === targetDesignId)) {
       throw new ValidationError(
-        `Item '${item.itemNumber}' is referenced by another design; remove the cross-design reference first`,
+        `Item '${item.itemNumber}' is already referenced by the target design; a move would make it a same-design reference`,
         [
           {
             field: 'itemId',
-            message: 'item has live cross-design references',
-            code: 'MOVE_DESIGN_HAS_REFERENCES',
+            message: 'the target design already references this item',
+            code: 'MOVE_DESIGN_REFERENCE_SAME_DESIGN',
           },
         ],
         { operation: 'moveDesign', itemId },
@@ -407,6 +433,41 @@ export class DesignTransferService {
         ],
         { operation: 'moveDesign', itemId },
       )
+    }
+
+    // A detach deletes BOM edges from under their child, so a child that is
+    // checked out — by anyone — blocks the move, exactly as a checked-out item
+    // does. Nothing has been written yet, so the parent, item and edges are all
+    // left untouched.
+    if (childPolicy === 'detach' && outgoingBom.length > 0) {
+      const childIds = [...new Set(outgoingBom.map((e) => e.targetId))]
+      const childRows = await db
+        .select({ id: items.id, masterId: items.masterId })
+        .from(items)
+        .where(inArray(items.id, childIds))
+      const childMasterIds = [...new Set(childRows.map((c) => c.masterId))]
+      const childCheckedOutBranch = await db
+        .select({ id: branchItems.id, checkedOutBy: branchItems.checkedOutBy })
+        .from(branchItems)
+        .where(inArray(branchItems.itemMasterId, childMasterIds))
+        .then((rows) => rows.some((r) => r.checkedOutBy != null))
+      const childCheckedOutFiles = await db
+        .select({ id: vaultFiles.id })
+        .from(vaultFiles)
+        .where(
+          and(
+            inArray(vaultFiles.itemId, childIds),
+            eq(vaultFiles.isCheckedOut, true),
+          ),
+        )
+        .limit(1)
+        .then((rows) => rows.length > 0)
+      if (childCheckedOutBranch || childCheckedOutFiles) {
+        throw new ResourceLockedError(item.itemNumber, 'a BOM child is checked out', {
+          operation: 'moveDesign',
+          itemId,
+        })
+      }
     }
 
     // Number + revision + type must be free in the target design (the unique
@@ -571,6 +632,20 @@ export class DesignTransferService {
           modifiedAt: new Date(),
         })
         .where(eq(items.id, itemId))
+
+      // Re-point the denormalized owning design on any cross-design reference
+      // to this item, so a reference that said "owned by COMMON-PARTS" says
+      // "owned by PURCHASED" after the move.
+      if (references.length > 0) {
+        await tx
+          .update(designCrossReferences)
+          .set({
+            sourceDesignId: targetDesignId,
+            modifiedBy: userId,
+            modifiedAt: new Date(),
+          })
+          .where(eq(designCrossReferences.referencedItemId, itemId))
+      }
 
       // The make→buy reclassification, applied with the move in one write.
       if (partTypeChange) {

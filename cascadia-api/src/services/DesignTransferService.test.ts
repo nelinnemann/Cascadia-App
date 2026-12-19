@@ -519,14 +519,15 @@ describe('DesignTransferService', () => {
       ).rejects.toThrow(BranchProtectionError)
     })
 
-    it('refuses a checked-out item', async () => {
+    it('refuses an item checked out by another user', async () => {
+      const otherUser = await insertTestUser(testDb.db)
       const item = await insertPart()
       const sourceMain = await BranchService.getMainBranch(sourceDesignId)
       await testDb.db.insert(branchItems).values({
         branchId: sourceMain!.id,
         itemMasterId: item.masterId,
         currentItemId: item.id,
-        checkedOutBy: user.id,
+        checkedOutBy: otherUser.id,
       })
 
       await expect(
@@ -572,25 +573,6 @@ describe('DesignTransferService', () => {
       })
     })
 
-    it('refuses an item with an incoming BOM relationship', async () => {
-      const parent = await insertPart()
-      const child = await insertPart()
-      await insertBomEdge(parent.id, child.id)
-
-      await expect(
-        DesignTransferService.moveDesign(
-          child.id,
-          targetDesignId,
-          'detach',
-          user.id,
-        ),
-      ).rejects.toMatchObject({
-        fieldErrors: expect.arrayContaining([
-          expect.objectContaining({ code: 'MOVE_DESIGN_HAS_INCOMING_BOM' }),
-        ]),
-      })
-    })
-
     it('refuses a definition that has usage copies', async () => {
       const definition = await insertPart()
       await insertPart({ usageOf: definition.id })
@@ -609,27 +591,44 @@ describe('DesignTransferService', () => {
       })
     })
 
-    it('refuses an item with a live cross-design reference', async () => {
-      const item = await insertPart()
-      await testDb.db.insert(designCrossReferences).values({
-        referencingDesignId: targetDesignId,
-        referencedItemId: item.id,
-        sourceDesignId: sourceDesignId,
-        createdBy: user.id,
+    it('refuses a move when an outgoing BOM child is checked out (detach)', async () => {
+      const otherUser = await insertTestUser(testDb.db)
+      const parent = await insertPart()
+      const child = await insertPart()
+      const edge = await insertBomEdge(parent.id, child.id)
+
+      // The child is checked out by another user (on the source main branch).
+      const sourceMain = await BranchService.getMainBranch(sourceDesignId)
+      await testDb.db.insert(branchItems).values({
+        branchId: sourceMain!.id,
+        itemMasterId: child.masterId,
+        currentItemId: child.id,
+        checkedOutBy: otherUser.id,
       })
 
       await expect(
         DesignTransferService.moveDesign(
-          item.id,
+          parent.id,
           targetDesignId,
           'detach',
           user.id,
         ),
-      ).rejects.toMatchObject({
-        fieldErrors: expect.arrayContaining([
-          expect.objectContaining({ code: 'MOVE_DESIGN_HAS_REFERENCES' }),
-        ]),
-      })
+      ).rejects.toThrow(ResourceLockedError)
+
+      // Parent, item and edge are all untouched.
+      const parentRow = await testDb.db
+        .select()
+        .from(items)
+        .where(eq(items.id, parent.id))
+        .limit(1)
+        .then((rows) => rows.at(0))
+      expect(parentRow!.designId).toBe(sourceDesignId)
+
+      const edgeRow = await testDb.db
+        .select()
+        .from(itemRelationships)
+        .where(eq(itemRelationships.id, edge.id))
+      expect(edgeRow).toHaveLength(1)
     })
 
     it('refuses a number collision in the target design', async () => {
@@ -724,6 +723,142 @@ describe('DesignTransferService', () => {
         .from(itemRelationships)
         .where(eq(itemRelationships.id, edge.id))
       expect(edgeStillThere).toHaveLength(1)
+    })
+  })
+
+  describe('used-in-an-assembly (incoming BOM)', () => {
+    it('allows a used child to move into a Library design and retains the incoming edge', async () => {
+      const parent = await insertPart()
+      const child = await insertPart()
+      const edge = await insertBomEdge(parent.id, child.id)
+
+      await DesignTransferService.moveDesign(
+        child.id,
+        targetDesignId,
+        'detach',
+        user.id,
+      )
+
+      const childRow = await testDb.db
+        .select()
+        .from(items)
+        .where(eq(items.id, child.id))
+        .limit(1)
+        .then((rows) => rows.at(0))
+      expect(childRow!.designId).toBe(targetDesignId)
+
+      // The parent's line still points at the same child item id.
+      const edgeRow = await testDb.db
+        .select()
+        .from(itemRelationships)
+        .where(eq(itemRelationships.id, edge.id))
+      expect(edgeRow).toHaveLength(1)
+      expect(edgeRow[0]!.sourceId).toBe(parent.id)
+      expect(edgeRow[0]!.targetId).toBe(child.id)
+    })
+
+    it('refuses a used child moved to a non-Library design whose parent is out of scope', async () => {
+      const otherEngineering = await DesignService.create(
+        {
+          programId,
+          name: 'Other Engineering',
+          code: `OE-${Date.now()}`,
+          designType: 'Engineering',
+        },
+        user.id,
+      )
+      const parent = await insertPart()
+      const child = await insertPart()
+      const edge = await insertBomEdge(parent.id, child.id)
+
+      await expect(
+        DesignTransferService.moveDesign(
+          child.id,
+          otherEngineering.id,
+          'detach',
+          user.id,
+        ),
+      ).rejects.toMatchObject({
+        fieldErrors: expect.arrayContaining([
+          expect.objectContaining({ code: 'MOVE_DESIGN_PARENT_OUT_OF_SCOPE' }),
+        ]),
+      })
+
+      // Nothing changed.
+      const childRow = await testDb.db
+        .select()
+        .from(items)
+        .where(eq(items.id, child.id))
+        .limit(1)
+        .then((rows) => rows.at(0))
+      expect(childRow!.designId).toBe(sourceDesignId)
+
+      const edgeRow = await testDb.db
+        .select()
+        .from(itemRelationships)
+        .where(eq(itemRelationships.id, edge.id))
+      expect(edgeRow).toHaveLength(1)
+    })
+  })
+
+  describe('cross-design references', () => {
+    it('retains a reference and re-points sourceDesignId to the new design', async () => {
+      const referencingDesign = await DesignService.create(
+        {
+          programId,
+          name: 'Referencing Design',
+          code: `REF-${Date.now()}`,
+          designType: 'Engineering',
+        },
+        user.id,
+      )
+      const item = await insertPart()
+      await testDb.db.insert(designCrossReferences).values({
+        referencingDesignId: referencingDesign.id,
+        referencedItemId: item.id,
+        sourceDesignId: sourceDesignId,
+        createdBy: user.id,
+      })
+
+      await DesignTransferService.moveDesign(
+        item.id,
+        targetDesignId,
+        'detach',
+        user.id,
+      )
+
+      const refs = await testDb.db
+        .select()
+        .from(designCrossReferences)
+        .where(eq(designCrossReferences.referencedItemId, item.id))
+      expect(refs).toHaveLength(1)
+      expect(refs[0]!.referencingDesignId).toBe(referencingDesign.id)
+      expect(refs[0]!.sourceDesignId).toBe(targetDesignId)
+    })
+
+    it('refuses when the target design already references the item', async () => {
+      const item = await insertPart()
+      await testDb.db.insert(designCrossReferences).values({
+        referencingDesignId: targetDesignId,
+        referencedItemId: item.id,
+        sourceDesignId: sourceDesignId,
+        createdBy: user.id,
+      })
+
+      await expect(
+        DesignTransferService.moveDesign(
+          item.id,
+          targetDesignId,
+          'detach',
+          user.id,
+        ),
+      ).rejects.toMatchObject({
+        fieldErrors: expect.arrayContaining([
+          expect.objectContaining({
+            code: 'MOVE_DESIGN_REFERENCE_SAME_DESIGN',
+          }),
+        ]),
+      })
     })
   })
 })
