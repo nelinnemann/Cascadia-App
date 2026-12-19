@@ -11,6 +11,7 @@ import {
   designs,
   itemRelationships,
   items,
+  parts,
   vaultFiles,
 } from '../db/schema'
 import { notDeleted } from '../db/filters'
@@ -41,6 +42,14 @@ import type { PersistedItem } from '@cascadia/commons/items/types/base'
  * separate, larger decision the owner has not made yet.
  */
 export type DesignTransferChildPolicy = 'refuse' | 'detach'
+
+/**
+ * The `parts.partType` value a bought part carries
+ * (`cascadia-commons/src/items/types/part.ts` `partTypeSchema`: Manufacture |
+ * Purchase | Software | Phantom). Moving a Part into a Library design is the
+ * make→buy decision, so the transfer reclassifies it Manufacture → Purchase.
+ */
+const PURCHASE_PART_TYPE = 'Purchase'
 
 export interface DesignTransferResult {
   item: PersistedItem
@@ -427,6 +436,26 @@ export class DesignTransferService {
       )
     }
 
+    // Moving a Part into a Library design is the make→buy decision: the part
+    // is reclassified Manufacture → Purchase in the same transaction. A
+    // non-Library target, or a Part already Purchase, changes nothing.
+    let partTypeChange: { oldValue: string | null; newValue: string } | null =
+      null
+    if (item.itemType === 'Part' && targetDesign.designType === 'Library') {
+      const currentPartType = await db
+        .select({ partType: parts.partType })
+        .from(parts)
+        .where(eq(parts.itemId, itemId))
+        .limit(1)
+        .then((rows) => rows.at(0)?.partType ?? null)
+      if (currentPartType !== PURCHASE_PART_TYPE) {
+        partTypeChange = {
+          oldValue: currentPartType,
+          newValue: PURCHASE_PART_TYPE,
+        }
+      }
+    }
+
     return db.transaction(async (tx) => {
       // Detach outgoing BOM edges (childPolicy 'detach'). Delete, run the
       // relationship effects, and record the removals — all in this
@@ -494,8 +523,9 @@ export class DesignTransferService {
       }
 
       // One transfer commit on the target's main branch re-anchors history. It
-      // carries the designId change plus any detached BOM lines; the pre-move
-      // commits stay in the source design.
+      // carries the designId change, the partType reclassification (when the
+      // target is a Library), and any detached BOM lines; the pre-move commits
+      // stay in the source design.
       const commit = await CommitService.create(
         {
           branchId: targetMainBranch.id,
@@ -511,6 +541,16 @@ export class DesignTransferService {
                   oldValue: sourceDesign.id,
                   newValue: targetDesignId,
                 },
+                ...(partTypeChange
+                  ? [
+                      {
+                        fieldName: 'partType',
+                        fieldCategory: 'type' as const,
+                        oldValue: partTypeChange.oldValue,
+                        newValue: partTypeChange.newValue,
+                      },
+                    ]
+                  : []),
                 ...detachedFieldChanges,
               ],
             },
@@ -532,6 +572,14 @@ export class DesignTransferService {
         })
         .where(eq(items.id, itemId))
 
+      // The make→buy reclassification, applied with the move in one write.
+      if (partTypeChange) {
+        await tx
+          .update(parts)
+          .set({ partType: partTypeChange.newValue })
+          .where(eq(parts.itemId, itemId))
+      }
+
       await publishDomainEvent(tx, ITEM_UPDATED, {
         actorId: userId,
         subject: { id: itemId, masterId: item.masterId },
@@ -548,6 +596,7 @@ export class DesignTransferService {
           branchId: targetMainBranch.id,
           changedFields: [
             'designId',
+            ...(partTypeChange ? ['partType'] : []),
             ...detachedFieldChanges.map((f) => f.fieldName),
           ],
           commitId: commit.id,
@@ -555,12 +604,15 @@ export class DesignTransferService {
       })
 
       return { item, commit, detachedRelationshipIds }
-    }).then((result) => {
+    }).then(async (result) => {
       ThreadCacheService.invalidateForItemsSoon([
         itemId,
         ...outgoingBom.map((e) => e.targetId),
       ])
-      return result
+      // Return the post-move row (with the partType reclassification applied)
+      // rather than the pre-move snapshot captured above.
+      const refreshed = await ItemService.findById(itemId)
+      return refreshed ? { ...result, item: refreshed } : result
     })
   }
 }
