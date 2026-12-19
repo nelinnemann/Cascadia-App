@@ -6,6 +6,7 @@ import { useCallback } from 'react'
 import { Edit, Eye, MoreVertical, Trash2 } from 'lucide-react'
 import type { Issue } from '@cascadia/commons/items/types/issue'
 import type { DataGridColumn, Row } from '@/components/ui'
+import type { ServerDataGridProps } from '@/hooks/useServerDataGrid'
 import { Badge, Button, DataGrid } from '@/components/ui'
 import {
   DropdownMenu,
@@ -25,11 +26,11 @@ interface IssueTableProps {
   items: Array<Issue>
   onEdit?: (issue: Issue) => void
   onDelete?: (issue: Issue) => void
-  // Server-side pagination
-  serverSidePagination?: boolean
-  totalRows?: number
-  onPageChange?: (page: number, pageSize: number) => void
-  isLoading?: boolean
+  /**
+   * The page's `useServerDataGrid().dataGridProps`: paging, sorting, filtering
+   * and search all run on the server and stay in the URL.
+   */
+  grid?: ServerDataGridProps
 }
 
 const severityVariant = (
@@ -71,15 +72,7 @@ const formatDate = (date?: string | Date) => {
   }
 }
 
-export function IssueTable({
-  items,
-  onEdit,
-  onDelete,
-  serverSidePagination,
-  totalRows,
-  onPageChange,
-  isLoading,
-}: IssueTableProps) {
+export function IssueTable({ items, onEdit, onDelete, grid }: IssueTableProps) {
   // State filter options and badges come from the Issue lifecycle's
   // configuration, not from a list in code
   const { data: lifecycle } = useLifecyclePhases('Issue')
@@ -101,7 +94,7 @@ export function IssueTable({
           <Link
             to="/issues/$id"
             params={{ id: row.original.id }}
-            className="font-mono text-sm text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-mono text-sm text-accent-fg hover:text-accent-fg hover:underline"
           >
             {row.original.itemNumber}
           </Link>
@@ -206,7 +199,7 @@ export function IssueTable({
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon" variant="ghost" className="h-8 w-8">
+          <Button size="icon-sm" variant="ghost">
             <MoreVertical className="h-4 w-4" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -231,7 +224,7 @@ export function IssueTable({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => onDelete(issue)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -262,7 +255,7 @@ export function IssueTable({
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => onDelete(issue)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -281,6 +274,7 @@ export function IssueTable({
 
   return (
     <DataGrid
+      layoutKey="issues"
       data={items}
       columns={columns}
       getRowId={(row) => row.id ?? row.itemNumber ?? ''}
@@ -292,10 +286,7 @@ export function IssueTable({
       emptyMessage="No issues found"
       emptyDescription="Create your first issue to get started"
       exportFilename="issues"
-      serverSidePagination={serverSidePagination}
-      totalRows={totalRows}
-      onPageChange={onPageChange}
-      isLoading={isLoading}
+      {...grid}
     />
   )
 }

@@ -6,6 +6,7 @@ import { useCallback } from 'react'
 import { AlertCircle, Edit, Eye, MoreVertical, Trash2 } from 'lucide-react'
 import type { ChangeOrder } from '@cascadia/commons/items/types/change-order'
 import type { DataGridColumn, Row } from '@/components/ui'
+import type { ServerDataGridProps } from '@/hooks/useServerDataGrid'
 import { Badge, Button, DataGrid } from '@/components/ui'
 import {
   DropdownMenu,
@@ -25,11 +26,11 @@ interface ChangeOrderTableProps {
   items: Array<ChangeOrder>
   onEdit?: (changeOrder: ChangeOrder) => void
   onDelete?: (changeOrder: ChangeOrder) => void
-  // Server-side pagination
-  serverSidePagination?: boolean
-  totalRows?: number
-  onPageChange?: (page: number, pageSize: number) => void
-  isLoading?: boolean
+  /**
+   * The page's `useServerDataGrid().dataGridProps`: paging, sorting, filtering
+   * and search all run on the server and stay in the URL.
+   */
+  grid?: ServerDataGridProps
 }
 
 const priorityColors: Record<
@@ -63,10 +64,7 @@ export function ChangeOrderTable({
   items,
   onEdit,
   onDelete,
-  serverSidePagination,
-  totalRows,
-  onPageChange,
-  isLoading,
+  grid,
 }: ChangeOrderTableProps) {
   // State filter options and badges come from the ChangeOrder lifecycle's
   // configuration, not from a list in code
@@ -102,7 +100,7 @@ export function ChangeOrderTable({
           <Link
             to="/change-orders/$id"
             params={{ id: row.original.id }}
-            className="font-medium text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-medium text-accent-fg hover:text-accent-fg hover:underline"
           >
             {row.original.itemNumber}
           </Link>
@@ -194,12 +192,12 @@ export function ChangeOrderTable({
       ],
       cell: ({ getValue }) => {
         const value = getValue() as string | undefined
-        if (!value) return <span className="text-slate-400">-</span>
+        if (!value) return <span className="text-fg-subtle">-</span>
 
         return (
           <div className="flex items-center gap-1">
             {(value === 'high' || value === 'critical') && (
-              <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400" />
+              <AlertCircle className="h-4 w-4 text-danger-fg" />
             )}
             <Badge variant={riskLevelColors[value]}>{value}</Badge>
           </div>
@@ -217,7 +215,7 @@ export function ChangeOrderTable({
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon" variant="ghost" className="h-8 w-8">
+          <Button size="icon-sm" variant="ghost">
             <MoreVertical className="h-4 w-4" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -242,7 +240,7 @@ export function ChangeOrderTable({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => onDelete(co)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -274,7 +272,7 @@ export function ChangeOrderTable({
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => onDelete(co)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -293,6 +291,7 @@ export function ChangeOrderTable({
 
   return (
     <DataGrid
+      layoutKey="change-orders"
       data={items}
       columns={columns}
       getRowId={(row) => row.id ?? row.itemNumber ?? ''}
@@ -304,10 +303,7 @@ export function ChangeOrderTable({
       emptyMessage="No change orders found"
       emptyDescription="Create your first change order to get started"
       exportFilename="change-orders"
-      serverSidePagination={serverSidePagination}
-      totalRows={totalRows}
-      onPageChange={onPageChange}
-      isLoading={isLoading}
+      {...grid}
     />
   )
 }

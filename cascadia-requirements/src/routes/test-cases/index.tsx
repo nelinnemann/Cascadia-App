@@ -2,12 +2,11 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { z } from 'zod'
 import type { TestCase } from '@/items/types/testcase'
 import type { ItemFilters } from '@/query'
-import { PageContainer } from '@/components/layout'
+import { PageContainer, PageHeader } from '@/components/layout'
 import { TestCaseTable } from '@/components/tests'
 import { useVersionContext } from '@/hooks/useVersionContext'
 import { useServerDataGrid } from '@/hooks/useServerDataGrid'
@@ -24,7 +23,11 @@ import {
   useInvalidateResources,
 } from '@/query'
 import { apiFetch } from '@/api/client'
-import { LifecycleStateCards } from '@/components/items/LifecycleStateCards'
+import {
+  LifecycleStateChips,
+  selectedStateIds,
+  withSelectedStateIds,
+} from '@/components/items/LifecycleStateChips'
 
 // The states behind the stat cards, counted in one request rather than one
 // probe request each.
@@ -34,9 +37,13 @@ const testCasesSearchSchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).optional(),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().optional(),
-  filter_state: z.coerce.string().optional(),
+  // One per filterable column of the table: a key the schema drops is a
+  // filter that cannot round-trip through the URL.
+  filter_itemNumber: z.coerce.string().optional(),
+  filter_name: z.coerce.string().optional(),
   filter_testType: z.coerce.string().optional(),
   filter_executionStatus: z.coerce.string().optional(),
+  filter_state: z.coerce.string().optional(),
   programId: z.string().uuid().optional(),
   designId: z.string().uuid().optional(),
   // Version context params
@@ -96,18 +103,11 @@ function TestCasesListPage() {
 
   const filters = testCaseFilters(searchParams)
 
-  const { data: designs = [] } = useQuery(designListQuery())
-
-  const {
-    items: testCases,
-    total,
-    dataGridProps,
-  } = useServerDataGrid<TestCase>({
+  const { items: testCases, dataGridProps } = useServerDataGrid<TestCase>({
     query: itemGridQuery<TestCase>(filters),
   })
 
   const selectedDesignId = searchParams.designId
-  const selectedDesign = designs.find((d) => d.id === selectedDesignId)
 
   const { context, contextLabel, isEditable } =
     useVersionContext(selectedDesignId)
@@ -159,26 +159,16 @@ function TestCasesListPage() {
 
   return (
     <PageContainer>
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-              Test Cases
-            </h1>
-            {selectedDesignId && (
-              <Badge variant={getContextBadgeVariant()} className="text-sm">
-                {contextLabel}
-              </Badge>
-            )}
-          </div>
-          <p className="text-slate-600 dark:text-slate-400 mt-2">
-            Verify requirements and validate parts
-            {selectedDesign && (
-              <span className="text-slate-500"> in {selectedDesign.name}</span>
-            )}
-          </p>
-        </div>
+      <PageHeader
+        title="Test Cases"
+        badge={
+          selectedDesignId && (
+            <Badge variant={getContextBadgeVariant()} className="text-sm">
+              {contextLabel}
+            </Badge>
+          )
+        }
+      >
         <Link
           to="/test-cases/new"
           search={selectedDesignId ? { designId: selectedDesignId } : undefined}
@@ -188,14 +178,18 @@ function TestCasesListPage() {
             Create Test Case
           </Button>
         </Link>
-      </div>
+      </PageHeader>
 
-      {/* Stats — one card per lifecycle state, from configuration */}
-      <LifecycleStateCards
+      {/* One chip per lifecycle state that has rows, from configuration */}
+      <LifecycleStateChips
         itemType="TestCase"
         filters={filters}
-        total={total}
-        totalLabel="Total"
+        selected={selectedStateIds(dataGridProps.columnFilters)}
+        onSelectedChange={(stateIds) =>
+          dataGridProps.onColumnFiltersChange(
+            withSelectedStateIds(dataGridProps.columnFilters, stateIds),
+          )
+        }
       />
 
       {/* Table */}
@@ -205,10 +199,7 @@ function TestCasesListPage() {
             testCases={testCases}
             onEdit={handleEditTestCase}
             onDelete={handleDeleteTestCase}
-            serverSidePagination={dataGridProps.serverSidePagination}
-            totalRows={dataGridProps.totalRows}
-            onPageChange={dataGridProps.onPageChange}
-            isLoading={dataGridProps.isLoading}
+            grid={dataGridProps}
           />
         </CardContent>
       </Card>

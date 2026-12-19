@@ -60,6 +60,57 @@ Or from the barrel export:
 import { Button, Input, Card } from '@/components/ui'
 ```
 
+## Design tokens
+
+Colour in the UI comes from a small set of named tokens defined in
+`cascadia-web/src/styles.css`. A token is named for what it is for, has a light
+value and a dark value, and switches with the theme by itself, so a component
+that uses tokens needs no `dark:` variant for colour.
+
+```tsx
+// Wrong: a raw palette class, plus a second class for dark mode
+<div className="bg-white text-slate-900 border-slate-300 dark:bg-slate-950 dark:text-slate-50 dark:border-slate-700" />
+
+// Correct: tokens
+<div className="bg-surface text-fg border-border-strong" />
+```
+
+| Token                                                 | Use for                                                    |
+| ----------------------------------------------------- | ---------------------------------------------------------- |
+| `canvas`                                              | The page behind everything                                 |
+| `surface`                                             | Cards, tables, dialogs, inputs: whatever sits on the page  |
+| `surface-muted`, `surface-strong`, `surface-stronger` | Hover and selected rows, chips, tracks, in rising emphasis |
+| `surface-inverse` with `fg-inverse`                   | Tooltips and other dark-on-light reversals                 |
+| `fg`, `fg-secondary`, `fg-muted`, `fg-subtle`         | Text, from primary down to placeholder-level               |
+| `border`, `border-strong`                             | Dividers; edges of controls and cards                      |
+| `accent`, `accent-hover` with `on-accent`             | The primary button and the selected state                  |
+| `accent-fg`, `accent-soft`                            | Links and accent-coloured text; a tinted accent background |
+| `ring`                                                | Focus rings                                                |
+| `danger`, `success`, `warning` (+ `-hover`)           | Solid status fills, with `on-accent` text                  |
+| `…-fg`, `…-soft`, `…-border` for each status          | Status text and icons; a tinted status panel and its edge  |
+| `overlay`                                             | The scrim behind a dialog                                  |
+
+Each works with any colour utility: `bg-surface`, `text-fg-muted`,
+`border-border`, `ring-ring`, `bg-accent/50`.
+
+Two ramps sit under the tokens: `graphite` (the neutrals) and `blueprint` (the
+one accent). Components do not use the ramps directly.
+
+**The lint rule.** Every screen is on the tokens, and `npm run lint` keeps it
+that way: `local/no-raw-palette-class` (in `scripts/eslint-rules/`) reports a
+class such as `bg-slate-100`, `text-red-600` or `border-amber-300` anywhere in
+the web package or a module package. It covers the neutrals and the families
+behind accent, danger, success and warning. Purple, violet and teal are still
+allowed: they are used as categorical colours (one colour per kind of thing)
+and have no token yet.
+
+`styles.css` still points the stock `slate`, `gray` and `zinc` scales at
+graphite, and `cyan` and `blue` at blueprint. That bridge carried unmigrated
+screens through the change of palette; nothing in the app depends on it now.
+
+Colours handed to a library as a literal (chart series, graph edges, the CAD
+viewer) are not covered by either mechanism and are still stock values.
+
 ## The cn() Utility
 
 Use `cn()` from `@/utils` to merge class names. It wraps `clsx` for conditional and composable class strings:
@@ -284,6 +335,24 @@ interface DataGridColumn<T> {
 
 Column widths use `meta.width` as an inline style, not `size`/`minSize`/`maxSize`.
 
+### Column layout
+
+A `DataGrid` given a `layoutKey` lets a person resize columns and choose which
+ones show (`enableColumnLayout` turns it on or off explicitly). Dragging a header's right edge resizes
+the column, double-clicking it fits the widest value on the page, and dragging
+a header's label moves the column. The **Columns** menu in the toolbar hides
+columns, moves them with its up and down buttons (the keyboard way to reorder)
+and resets the layout. The expand column stays first and the row actions last;
+a column with an empty header stays where it is declared.
+
+`meta.width` is the starting width only. Until a column is resized the browser
+lays the table out; from the first resize every column has a stated width.
+
+The layout is kept between visits in the browser's local storage under the
+`layoutKey`, so use one key per list (`parts`, `documents`, …). Small grids
+inside a panel (a part's files, say) pass no key and get neither control. A column with an empty `header` (a thumbnail) can be neither
+resized nor hidden. The logic lives in `DataGridLayout.tsx`.
+
 ### DataGrid Features
 
 | Feature           | Prop                 | Description                  |
@@ -395,7 +464,7 @@ import { StateBadge } from '@/components/items/StateBadge'
 <StateBadge itemType="Part" state={part.state} />
 ```
 
-`StateBadge` resolves the configured display name and colour through the per-item-type lifecycle cache. For raw spans (graph nodes), `useLifecycleState(itemType, state)` returns `{ label, className }`. `FreeTransitionControl` renders the transitions a Free-lifecycle item may take from its current state; `LifecycleStateCards` draws a list page's per-state summary cards; `useReleasedFamily(itemType, state)` answers "is this released lineage" for presentation gates (the server's `ItemEditPolicy` remains the authority); `lifecycleByItemTypeQuery` is the loader-safe query behind all of them.
+`StateBadge` resolves the configured display name and colour through the per-item-type lifecycle cache. For raw spans (graph nodes), `useLifecycleState(itemType, state)` returns `{ label, className }`. `FreeTransitionControl` renders the transitions a Free-lifecycle item may take from its current state; `LifecycleStateChips` draws a list page's per-state chips, which can filter the list; `useReleasedFamily(itemType, state)` answers "is this released lineage" for presentation gates (the server's `ItemEditPolicy` remains the authority); `lifecycleByItemTypeQuery` is the loader-safe query behind all of them.
 
 ## Component size, and refactor-on-touch
 

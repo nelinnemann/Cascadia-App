@@ -20,6 +20,7 @@ import {
 import type { ChangeEvent, DragEvent } from 'react'
 import type { CatalogCategory } from '@/query'
 import type { CatalogEntryWithCategory } from '@cascadia/commons/services/types/catalog'
+import { NativeSelect } from '@/components/ui/NativeSelect'
 import { PageContainer } from '@/components/layout'
 import { Badge, Button, Input, Label, Textarea } from '@/components/ui'
 import {
@@ -28,6 +29,14 @@ import {
   useInvalidateResources,
 } from '@/query'
 import { apiFetch } from '@/api/client'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/Table'
 
 const PAGE_SIZE = 25
 
@@ -91,12 +100,10 @@ function ComponentCatalogPage() {
     <PageContainer>
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Database className="w-8 h-8 text-slate-700 dark:text-slate-300" />
+        <Database className="w-5 h-5 text-fg-secondary" />
         <div>
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            Component Catalog
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-2">
+          <h1 className="text-xl font-semibold text-fg">Component Catalog</h1>
+          <p className="text-sm text-fg-muted mt-0.5">
             Manage the reference library of real, purchasable components and raw
             stock materials
           </p>
@@ -105,12 +112,13 @@ function ComponentCatalogPage() {
 
       <div className="flex gap-6 h-[calc(100vh-12rem)]">
         {/* Category Sidebar */}
-        <div className="w-64 flex-shrink-0 overflow-y-auto border-r border-slate-200 dark:border-slate-700 pr-4">
+        <div className="w-64 flex-shrink-0 overflow-y-auto border-r border-border pr-4">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
+            <h3 className="text-sm font-semibold text-fg-secondary uppercase tracking-wider">
               Categories
             </h3>
             <Button
+              aria-label="Add"
               variant="ghost"
               size="sm"
               onClick={() => setShowCategoryDialog(true)}
@@ -122,8 +130,8 @@ function ComponentCatalogPage() {
           <button
             className={`w-full text-left px-2 py-1.5 rounded text-sm ${
               !selectedCategoryId
-                ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                ? 'bg-accent-soft text-accent-fg'
+                : 'text-fg-secondary hover:bg-surface-muted'
             }`}
             onClick={() => {
               setSelectedCategoryId(null)
@@ -152,7 +160,7 @@ function ComponentCatalogPage() {
           {/* Toolbar */}
           <div className="flex items-center gap-3 mb-4">
             <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-subtle" />
               <Input
                 placeholder="Search components..."
                 value={searchQuery}
@@ -164,18 +172,18 @@ function ComponentCatalogPage() {
               />
             </div>
 
-            <select
+            <NativeSelect
+              aria-label="Entry type"
               value={entryTypeFilter}
               onChange={(e) => {
                 setEntryTypeFilter(e.target.value)
                 setPage(0)
               }}
-              className="h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-3 text-sm"
             >
               <option value="all">All Types</option>
               <option value="component">Components</option>
               <option value="raw_stock">Raw Stock</option>
-            </select>
+            </NativeSelect>
 
             <Button
               onClick={() => {
@@ -197,58 +205,44 @@ function ComponentCatalogPage() {
           <div className="flex-1 overflow-y-auto">
             {loading ? (
               <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
+                <Loader2 className="w-6 h-6 animate-spin text-fg-subtle" />
               </div>
             ) : entries.length === 0 ? (
-              <div className="text-center py-12 text-slate-500 dark:text-slate-400">
+              <div className="text-center py-12 text-fg-muted">
                 No entries found.{' '}
                 {searchQuery && 'Try a different search query.'}
               </div>
             ) : (
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700">
-                  <tr>
-                    <th className="text-left py-2 px-3 font-medium text-slate-600 dark:text-slate-400">
-                      Name
-                    </th>
-                    <th className="text-left py-2 px-3 font-medium text-slate-600 dark:text-slate-400">
-                      Type
-                    </th>
-                    <th className="text-left py-2 px-3 font-medium text-slate-600 dark:text-slate-400">
-                      Category
-                    </th>
-                    <th className="text-left py-2 px-3 font-medium text-slate-600 dark:text-slate-400">
-                      Suppliers
-                    </th>
-                    <th className="text-left py-2 px-3 font-medium text-slate-600 dark:text-slate-400">
-                      Verified
-                    </th>
-                    <th className="text-right py-2 px-3 font-medium text-slate-600 dark:text-slate-400">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+              <Table scrollContainer={false}>
+                <TableHeader className="sticky top-0">
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Suppliers</TableHead>
+                    <TableHead>Verified</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {entries.map((entry) => (
-                    <tr
+                    <TableRow
                       key={entry.id}
-                      className="border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
+                      className="cursor-pointer"
                       onClick={() => {
                         setEditingEntry(entry)
                         setShowEntryDialog(true)
                       }}
                     >
-                      <td className="py-2 px-3">
-                        <div className="font-medium text-slate-900 dark:text-slate-100">
-                          {entry.name}
-                        </div>
+                      <TableCell>
+                        <div className="font-medium text-fg">{entry.name}</div>
                         {entry.description && (
-                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-md">
+                          <div className="text-xs text-fg-muted truncate max-w-md">
                             {entry.description}
                           </div>
                         )}
-                      </td>
-                      <td className="py-2 px-3">
+                      </TableCell>
+                      <TableCell>
                         <Badge
                           variant={
                             entry.entryType === 'raw_stock'
@@ -260,33 +254,32 @@ function ComponentCatalogPage() {
                             ? 'Raw Stock'
                             : 'Component'}
                         </Badge>
-                      </td>
-                      <td className="py-2 px-3 text-slate-600 dark:text-slate-400">
+                      </TableCell>
+                      <TableCell className="text-fg-secondary">
                         {entry.category.name}
-                      </td>
-                      <td className="py-2 px-3">
+                      </TableCell>
+                      <TableCell>
                         {entry.suppliers[0] ? (
-                          <span className="text-slate-600 dark:text-slate-400">
+                          <span className="text-fg-secondary">
                             {entry.suppliers[0].name}
                             {` ~$${entry.suppliers[0].approximatePrice}`}
                             {entry.suppliers.length > 1 &&
                               ` +${entry.suppliers.length - 1}`}
                           </span>
                         ) : (
-                          <span className="text-slate-400 dark:text-slate-500">
-                            -
-                          </span>
+                          <span className="text-fg-subtle">-</span>
                         )}
-                      </td>
-                      <td className="py-2 px-3">
+                      </TableCell>
+                      <TableCell>
                         {entry.verified ? (
                           <Badge variant="default">Verified</Badge>
                         ) : (
                           <Badge variant="secondary">Unverified</Badge>
                         )}
-                      </td>
-                      <td className="py-2 px-3 text-right">
+                      </TableCell>
+                      <TableCell className="text-right">
                         <Button
+                          aria-label="Delete"
                           variant="ghost"
                           size="sm"
                           onClick={(e) => {
@@ -294,20 +287,20 @@ function ComponentCatalogPage() {
                             handleDeleteEntry(entry.id)
                           }}
                         >
-                          <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                          <Trash2 className="w-3.5 h-3.5 text-danger-fg" />
                         </Button>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             )}
           </div>
 
           {/* Pagination */}
           {totalEntries > PAGE_SIZE && (
-            <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-700">
-              <span className="text-sm text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-between pt-3 border-t border-border">
+              <span className="text-sm text-fg-muted">
                 Showing {page * PAGE_SIZE + 1}-
                 {Math.min((page + 1) * PAGE_SIZE, totalEntries)} of{' '}
                 {totalEntries}
@@ -393,8 +386,8 @@ function CategoryTreeItem({
       <button
         className={`w-full text-left px-2 py-1.5 rounded text-sm flex items-center gap-1 ${
           selectedId === category.id
-            ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+            ? 'bg-accent-soft text-accent-fg'
+            : 'text-fg-secondary hover:bg-surface-muted'
         }`}
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
         onClick={() => onSelect(category.id)}
@@ -517,18 +510,23 @@ function EntryDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-16 bg-black/50">
-      <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-full max-w-2xl max-h-[80vh] overflow-y-auto p-6">
+      <div className="bg-surface rounded-lg shadow-xl w-full max-w-2xl max-h-[80vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="text-lg font-semibold text-fg">
             {isEditing ? 'Edit Entry' : 'New Catalog Entry'}
           </h2>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button
+            aria-label="Close"
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+          >
             <X className="w-4 h-4" />
           </Button>
         </div>
 
         {error && (
-          <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 rounded text-sm">
+          <div className="mb-4 p-3 bg-danger-soft text-danger-fg rounded text-sm">
             {error}
           </div>
         )}
@@ -545,10 +543,11 @@ function EntryDialog({
             </div>
             <div>
               <Label>Category *</Label>
-              <select
+              <NativeSelect
+                aria-label="Category"
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-3 text-sm"
+                className="w-full"
               >
                 <option value="">Select category...</option>
                 {categories.map((c) => (
@@ -556,7 +555,7 @@ function EntryDialog({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
           </div>
 
@@ -573,16 +572,17 @@ function EntryDialog({
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label>Entry Type</Label>
-              <select
+              <NativeSelect
+                aria-label="Entry Type"
                 value={entryType}
                 onChange={(e) =>
                   setEntryType(e.target.value as 'component' | 'raw_stock')
                 }
-                className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-3 text-sm"
+                className="w-full"
               >
                 <option value="component">Component</option>
                 <option value="raw_stock">Raw Stock</option>
-              </select>
+              </NativeSelect>
             </div>
             <div className="flex items-end gap-2">
               <label className="flex items-center gap-2 cursor-pointer">
@@ -590,11 +590,9 @@ function EntryDialog({
                   type="checkbox"
                   checked={verified}
                   onChange={(e) => setVerified(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-700"
+                  className="rounded border-border-strong"
                 />
-                <span className="text-sm text-slate-700 dark:text-slate-300">
-                  Verified
-                </span>
+                <span className="text-sm text-fg-secondary">Verified</span>
               </label>
             </div>
           </div>
@@ -681,7 +679,7 @@ function EntryDialog({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-slate-200 dark:border-slate-700">
+        <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-border">
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
@@ -835,17 +833,20 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-16 bg-black/50">
-      <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6">
+      <div className="bg-surface rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Bulk Import
-          </h2>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <h2 className="text-lg font-semibold text-fg">Bulk Import</h2>
+          <Button
+            aria-label="Close"
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+          >
             <X className="w-4 h-4" />
           </Button>
         </div>
 
-        <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">
+        <p className="text-sm text-fg-secondary mb-3">
           Drop one or more <code>.json</code> files. Each file should contain an
           array of catalog entries (e.g. the files in <code>test-data/</code>).
           Each entry needs at minimum <code>name</code>, <code>entryType</code>,
@@ -860,12 +861,12 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
           onClick={() => fileInputRef.current?.click()}
           className={`mb-4 border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors ${
             isDragging
-              ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-              : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600'
+              ? 'border-accent bg-accent-soft'
+              : 'border-border-strong hover:border-border-strong'
           }`}
         >
-          <Upload className="w-8 h-8 mx-auto mb-2 text-slate-400" />
-          <div className="text-sm text-slate-600 dark:text-slate-400">
+          <Upload className="w-8 h-8 mx-auto mb-2 text-fg-subtle" />
+          <div className="text-sm text-fg-secondary">
             Drop <code>.json</code> files here, or click to browse
           </div>
           <input
@@ -883,16 +884,17 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
             {files.map((row) => (
               <div
                 key={row.id}
-                className="border rounded p-2 bg-slate-50 dark:bg-slate-800 text-sm"
+                className="border rounded p-2 bg-surface-muted text-sm"
               >
                 <div className="flex items-center gap-2">
-                  <FileJson className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <FileJson className="w-4 h-4 text-fg-muted shrink-0" />
                   <span className="font-mono text-xs truncate flex-1">
                     {row.file.name}
                   </span>
                   <StatusBadge status={row.status} />
                   {!importing && row.status.state !== 'uploading' && (
                     <Button
+                      aria-label="Remove"
                       variant="ghost"
                       size="sm"
                       onClick={() => removeFile(row.id)}
@@ -906,19 +908,19 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
                   row.status.errors.length > 0 && (
                     <div className="mt-2 pl-6 space-y-0.5 text-xs">
                       {row.status.errors.slice(0, 5).map((e, i) => (
-                        <div key={i} className="text-red-600 dark:text-red-400">
+                        <div key={i} className="text-danger-fg">
                           Row {e.row}: {e.message}
                         </div>
                       ))}
                       {row.status.errors.length > 5 && (
-                        <div className="text-slate-500 dark:text-slate-400">
+                        <div className="text-fg-muted">
                           …and {row.status.errors.length - 5} more
                         </div>
                       )}
                     </div>
                   )}
                 {row.status.state === 'failed' && (
-                  <div className="mt-1 pl-6 text-xs text-red-600 dark:text-red-400">
+                  <div className="mt-1 pl-6 text-xs text-danger-fg">
                     {row.status.message}
                   </div>
                 )}
@@ -928,7 +930,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         )}
 
         {anyDone && (
-          <div className="mb-4 p-3 bg-slate-50 dark:bg-slate-800 rounded text-sm">
+          <div className="mb-4 p-3 bg-surface-muted rounded text-sm">
             Imported {totals.successRows} entries across {totals.successFiles}{' '}
             {totals.successFiles === 1 ? 'file' : 'files'}.
             {totals.errorRows > 0 && ` ${totals.errorRows} rows failed.`}
@@ -962,13 +964,13 @@ function StatusBadge({ status }: { status: FileRowStatus }) {
   switch (status.state) {
     case 'pending':
       return (
-        <span className="text-xs text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700">
+        <span className="text-xs text-fg-secondary px-2 py-0.5 rounded bg-surface-strong">
           Pending
         </span>
       )
     case 'uploading':
       return (
-        <span className="text-xs text-blue-600 dark:text-blue-400 flex items-center gap-1">
+        <span className="text-xs text-accent-fg flex items-center gap-1">
           <Loader2 className="w-3 h-3 animate-spin" />
           Uploading
         </span>
@@ -977,9 +979,7 @@ function StatusBadge({ status }: { status: FileRowStatus }) {
       return (
         <span
           className={`text-xs flex items-center gap-1 ${
-            status.errorCount > 0
-              ? 'text-amber-600 dark:text-amber-400'
-              : 'text-green-600 dark:text-green-400'
+            status.errorCount > 0 ? 'text-warning-fg' : 'text-success-fg'
           }`}
         >
           <CheckCircle2 className="w-3 h-3" />
@@ -989,7 +989,7 @@ function StatusBadge({ status }: { status: FileRowStatus }) {
       )
     case 'failed':
       return (
-        <span className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
+        <span className="text-xs text-danger-fg flex items-center gap-1">
           <AlertCircle className="w-3 h-3" />
           Failed
         </span>
@@ -1042,18 +1042,21 @@ function CategoryDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/50">
-      <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-full max-w-md p-6">
+      <div className="bg-surface rounded-lg shadow-xl w-full max-w-md p-6">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            New Category
-          </h2>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <h2 className="text-lg font-semibold text-fg">New Category</h2>
+          <Button
+            aria-label="Close"
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+          >
             <X className="w-4 h-4" />
           </Button>
         </div>
 
         {error && (
-          <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 rounded text-sm">
+          <div className="mb-4 p-3 bg-danger-soft text-danger-fg rounded text-sm">
             {error}
           </div>
         )}
@@ -1087,10 +1090,11 @@ function CategoryDialog({
           </div>
           <div>
             <Label>Parent Category</Label>
-            <select
+            <NativeSelect
+              aria-label="Parent Category"
               value={parentId}
               onChange={(e) => setParentId(e.target.value)}
-              className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 px-3 text-sm"
+              className="w-full"
             >
               <option value="">None (top-level)</option>
               {categories.map((c) => (
@@ -1098,11 +1102,11 @@ function CategoryDialog({
                   {c.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-slate-200 dark:border-slate-700">
+        <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-border">
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>

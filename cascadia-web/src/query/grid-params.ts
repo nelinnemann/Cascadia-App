@@ -40,7 +40,7 @@ export interface GridParams {
   globalSearch?: string
 }
 
-export const DEFAULT_PAGE_SIZE = 10
+export const DEFAULT_PAGE_SIZE = 50
 
 /**
  * Grid state as it exists in the URL.
@@ -55,6 +55,23 @@ export interface GridUrlState {
   sortOrder?: 'asc' | 'desc'
   search: string
   columnFilters: ColumnFiltersState
+}
+
+/**
+ * One `filter_*` URL value back into the shape the grid stored: a range
+ * (`{"min":1}`, written as JSON), a multi-select (comma-separated) or text.
+ */
+function filterValueFromUrl(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  if (value.startsWith('{')) {
+    try {
+      const range: unknown = JSON.parse(value)
+      if (typeof range === 'object' && range !== null) return range
+    } catch {
+      // Not JSON after all: text that happens to start with a brace.
+    }
+  }
+  return value.includes(',') ? value.split(',') : value
 }
 
 /**
@@ -74,11 +91,7 @@ export function gridUrlStateFromSearch(
   for (const [key, value] of Object.entries(search)) {
     if (!key.startsWith('filter_') || !value) continue
     const columnId = key.replace('filter_', '')
-    columnFilters.push(
-      typeof value === 'string' && value.includes(',')
-        ? { id: columnId, value: value.split(',') }
-        : { id: columnId, value },
-    )
+    columnFilters.push({ id: columnId, value: filterValueFromUrl(value) })
   }
 
   return {

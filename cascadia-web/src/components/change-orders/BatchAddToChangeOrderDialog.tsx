@@ -29,6 +29,14 @@ import {
 import { apiFetch } from '@/api/client'
 import { useAlertDialog } from '@/hooks/useAlertDialog'
 import { useErrorHandler } from '@/hooks/useErrorHandler'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/Table'
 
 interface BatchAddToChangeOrderDialogProps {
   open: boolean
@@ -138,19 +146,19 @@ export function BatchAddToChangeOrderDialog({
 
         <div className="space-y-4 py-4 overflow-y-auto min-h-0">
           {/* Items table */}
-          <div className="border rounded-lg dark:border-slate-700">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-800 sticky top-0">
-                <tr className="text-xs text-slate-600 dark:text-slate-400 font-medium">
-                  <th className="text-left px-3 py-1.5">Item</th>
-                  <th className="text-left px-3 py-1.5">Name</th>
-                  <th className="text-center px-3 py-1.5">Rev</th>
-                  <th className="text-center px-3 py-1.5">State</th>
-                  <th className="text-center px-3 py-1.5">Action</th>
-                  <th className="text-center px-3 py-1.5">Target</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y dark:divide-slate-700">
+          <div className="border rounded-lg border-border">
+            <Table scrollContainer={false}>
+              <TableHeader className="sticky top-0">
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead className="text-center!">Rev</TableHead>
+                  <TableHead className="text-center!">State</TableHead>
+                  <TableHead className="text-center!">Action</TableHead>
+                  <TableHead className="text-center!">Target</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {items.map((item) => {
                   const action = getItemAction(item)
                   const itemOptions = optionsByItemId.get(item.itemId)
@@ -158,29 +166,26 @@ export function BatchAddToChangeOrderDialog({
                   const target = available.find((a) => a.action === action)
 
                   return (
-                    <tr
-                      key={item.itemId}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      <td className="px-3 py-1.5 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                    <TableRow key={item.itemId}>
+                      <TableCell className="font-medium text-fg whitespace-nowrap">
                         {item.itemNumber}
-                      </td>
-                      <td className="px-3 py-1.5 text-slate-600 dark:text-slate-400 truncate max-w-[150px]">
+                      </TableCell>
+                      <TableCell className="text-fg-secondary truncate max-w-[150px]">
                         {item.name}
-                      </td>
-                      <td className="px-3 py-1.5 text-center text-xs text-slate-500 dark:text-slate-400">
+                      </TableCell>
+                      <TableCell className="text-center text-xs text-fg-muted">
                         {formatRevision(item.revision)}
-                      </td>
-                      <td className="px-3 py-1.5 text-center">
+                      </TableCell>
+                      <TableCell className="text-center">
                         <StateBadge
                           itemType={item.itemType}
                           state={item.state}
                           className="text-xs"
                         />
-                      </td>
-                      <td className="px-3 py-1.5 text-center">
+                      </TableCell>
+                      <TableCell className="text-center">
                         {loadingOptions ? (
-                          <Loader2 className="h-3 w-3 animate-spin mx-auto text-slate-400" />
+                          <Loader2 className="h-3 w-3 animate-spin mx-auto text-fg-subtle" />
                         ) : available.length > 1 ? (
                           <Select
                             value={action ?? undefined}
@@ -188,7 +193,10 @@ export function BatchAddToChangeOrderDialog({
                               setItemAction(item.itemId, v as ChangeAction)
                             }
                           >
-                            <SelectTrigger className="h-7 w-24 text-xs">
+                            <SelectTrigger
+                              aria-label="Change action"
+                              className="h-7 w-24 text-xs"
+                            >
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -215,19 +223,19 @@ export function BatchAddToChangeOrderDialog({
                             {available.at(0)?.label ?? 'No action available'}
                           </Badge>
                         )}
-                      </td>
-                      <td className="px-3 py-1.5 text-center text-xs text-slate-500 dark:text-slate-400">
+                      </TableCell>
+                      <TableCell className="text-center text-xs text-fg-muted">
                         {target?.targetState
                           ? target.targetRevision
                             ? `Rev ${target.targetRevision} (${target.targetState})`
                             : target.targetState
                           : (itemOptions?.blockedReason ?? '—')}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   )
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
 
           {/* Description */}

@@ -125,10 +125,8 @@ function DesignsListPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            Designs
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-2">
+          <h1 className="text-xl font-semibold text-fg">Designs</h1>
+          <p className="text-sm text-fg-muted mt-0.5">
             Manage your design configurations, families, and libraries
           </p>
         </div>
@@ -158,7 +156,7 @@ function DesignsListPage() {
         <Card>
           <CardHeader className="pb-3">
             <CardDescription>Engineering</CardDescription>
-            <CardTitle className="text-3xl text-cyan-600 dark:text-cyan-400">
+            <CardTitle className="text-3xl text-accent-fg">
               {counts?.design ?? 0}
             </CardTitle>
           </CardHeader>
@@ -166,7 +164,7 @@ function DesignsListPage() {
         <Card>
           <CardHeader className="pb-3">
             <CardDescription>Families</CardDescription>
-            <CardTitle className="text-3xl text-amber-600 dark:text-amber-400">
+            <CardTitle className="text-3xl text-warning-fg">
               {counts?.family ?? 0}
             </CardTitle>
           </CardHeader>

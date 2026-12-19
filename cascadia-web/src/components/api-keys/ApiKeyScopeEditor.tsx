@@ -11,6 +11,14 @@ import type {
 } from '@cascadia/commons/auth/permissions'
 import { useResourceEnabled } from '@/hooks/useFeatureModules'
 import { Checkbox, Label, Switch } from '@/components/ui'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/Table'
 
 export interface ScopeState {
   restrictPermissions: boolean
@@ -109,7 +117,7 @@ export function ApiKeyScopeEditor({
           />
           <div>
             <Label htmlFor="restrict-roles">Restrict roles</Label>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-fg-muted">
               Roles are checked separately from permissions. Turn this off and
               the key clears every role gate its owner can — including
               branch-protection bypass on import.
@@ -120,7 +128,7 @@ export function ApiKeyScopeEditor({
         {value.restrictRoles && (
           <div className="pl-11 space-y-2">
             {scopableRoles.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-fg-muted">
                 The owner holds no roles, so this key clears no role gates.
               </p>
             ) : (
@@ -143,7 +151,7 @@ export function ApiKeyScopeEditor({
               ))
             )}
             {value.roles.length === 0 && scopableRoles.length > 0 && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-fg-muted">
                 Nothing selected — the key clears no role gates. This is the
                 right default for most integrations.
               </p>
@@ -153,7 +161,7 @@ export function ApiKeyScopeEditor({
       </div>
 
       {/* Permission scope */}
-      <div className="space-y-3 border-t border-slate-200 dark:border-slate-700 pt-4">
+      <div className="space-y-3 border-t border-border pt-4">
         <div className="flex items-start gap-3">
           <Switch
             id="restrict-permissions"
@@ -164,7 +172,7 @@ export function ApiKeyScopeEditor({
           />
           <div>
             <Label htmlFor="restrict-permissions">Restrict permissions</Label>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-fg-muted">
               Off means the key inherits the owner&apos;s full role-derived
               permissions.
             </p>
@@ -172,27 +180,24 @@ export function ApiKeyScopeEditor({
         </div>
 
         {value.restrictPermissions && (
-          <div className="pl-11 max-h-72 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded">
-            <table className="w-full text-xs">
-              <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">
-                <tr>
-                  <th className="text-left p-2 font-medium">Resource</th>
+          <div className="pl-11 max-h-72 overflow-y-auto border border-border rounded">
+            <Table scrollContainer={false} className="text-xs">
+              <TableHeader className="sticky top-0">
+                <TableRow>
+                  <TableHead>Resource</TableHead>
                   {PERMISSION_ACTIONS.map((action) => (
-                    <th key={action} className="p-2 font-medium capitalize">
+                    <TableHead key={action} className="capitalize">
                       {action}
-                    </th>
+                    </TableHead>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {RESOURCE_TYPES.filter(resourceEnabled).map((resource) => {
                   const actions = value.permissions[resource] ?? []
                   return (
-                    <tr
-                      key={resource}
-                      className="border-t border-slate-100 dark:border-slate-800"
-                    >
-                      <td className="p-2">
+                    <TableRow key={resource}>
+                      <TableCell>
                         <label className="flex items-center gap-2 capitalize cursor-pointer">
                           <Checkbox
                             checked={actions.length > 0}
@@ -200,28 +205,28 @@ export function ApiKeyScopeEditor({
                           />
                           {resource.replace(/_/g, ' ')}
                         </label>
-                      </td>
+                      </TableCell>
                       {PERMISSION_ACTIONS.map((action) => (
-                        <td key={action} className="p-2 text-center">
+                        <TableCell key={action} className="text-center">
                           <Checkbox
                             checked={actions.includes(action)}
                             onCheckedChange={() =>
                               toggleAction(resource, action)
                             }
                           />
-                        </td>
+                        </TableCell>
                       ))}
-                    </tr>
+                    </TableRow>
                   )
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
 
         {value.restrictPermissions &&
           Object.keys(value.permissions).length === 0 && (
-            <p className="pl-11 text-xs text-amber-600 dark:text-amber-400">
+            <p className="pl-11 text-xs text-warning-fg">
               No permissions selected — this key can authenticate but will be
               denied at every permission gate.
             </p>

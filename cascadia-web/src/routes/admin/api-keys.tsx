@@ -77,12 +77,10 @@ function AdminApiKeysPage() {
   return (
     <PageContainer maxWidth="wide">
       <div className="flex items-center gap-3">
-        <KeyRound className="w-8 h-8 text-slate-700 dark:text-slate-300" />
+        <KeyRound className="w-5 h-5 text-fg-secondary" />
         <div>
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            API Keys
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-2">
+          <h1 className="text-xl font-semibold text-fg">API Keys</h1>
+          <p className="text-sm text-fg-muted mt-0.5">
             Every key on this instance, and the policy applied when new ones are
             issued
           </p>
@@ -90,15 +88,15 @@ function AdminApiKeysPage() {
       </div>
 
       {unscopedRoleKeys > 0 && (
-        <div className="flex items-start gap-2 p-4 rounded border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40">
-          <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2 p-4 rounded border border-warning-border bg-warning-soft">
+          <ShieldAlert className="w-5 h-5 text-warning-fg shrink-0 mt-0.5" />
           <div className="text-sm">
-            <p className="font-medium text-amber-900 dark:text-amber-200">
+            <p className="font-medium text-warning-fg">
               {unscopedRoleKeys} active{' '}
               {unscopedRoleKeys === 1 ? 'key inherits' : 'keys inherit'} every
               role their owner holds
             </p>
-            <p className="text-amber-800 dark:text-amber-300 mt-1">
+            <p className="text-warning-fg mt-1">
               Role scope is separate from permission scope, so these clear
               role-gated actions — such as bypassing branch protection on import
               — regardless of how narrow their permissions are. Edit a key to
@@ -130,7 +128,7 @@ function AdminApiKeysPage() {
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[16rem]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-muted" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -154,11 +152,9 @@ function AdminApiKeysPage() {
             </div>
           </div>
 
-          {isPending && (
-            <p className="text-sm text-muted-foreground">Loading keys…</p>
-          )}
+          {isPending && <p className="text-sm text-fg-muted">Loading keys…</p>}
           {error && (
-            <div className="bg-destructive/10 border border-destructive/20 text-destructive px-4 py-3 rounded">
+            <div className="bg-danger-soft border border-danger-border text-danger-fg px-4 py-3 rounded">
               {error.message}
             </div>
           )}

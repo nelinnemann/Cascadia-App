@@ -64,6 +64,7 @@ function NewWorkInstructionPage() {
       {/* Header */}
       <div className="flex items-center gap-4">
         <Button
+          aria-label="Back"
           variant="ghost"
           size="icon"
           onClick={handleCancel}
@@ -72,14 +73,14 @@ function NewWorkInstructionPage() {
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-sky-100 dark:bg-sky-900 rounded-lg">
-            <ClipboardCheck className="h-6 w-6 text-sky-600 dark:text-sky-400" />
+          <div className="p-2 bg-accent-soft rounded-lg">
+            <ClipboardCheck className="h-6 w-6 text-accent-fg" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+            <h1 className="text-xl font-semibold text-fg">
               New Work Instruction
             </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-fg-secondary">
               Create a new step-by-step manufacturing procedure
             </p>
           </div>

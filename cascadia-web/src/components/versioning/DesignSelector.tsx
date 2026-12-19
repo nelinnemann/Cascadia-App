@@ -78,12 +78,16 @@ export function DesignSelector({
       }}
       disabled={disabled}
     >
-      <SelectTrigger className={className} data-testid="design-selector">
+      <SelectTrigger
+        aria-label="Design"
+        className={className}
+        data-testid="design-selector"
+      >
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
         {!required && (
-          <SelectItem value="none" className="text-muted-foreground">
+          <SelectItem value="none" className="text-fg-muted">
             No Design
           </SelectItem>
         )}
@@ -92,20 +96,20 @@ export function DesignSelector({
         {regularDesigns.map((design) => (
           <SelectItem key={design.id} value={design.id}>
             <span className="font-medium">{design.code}</span>
-            <span className="ml-2 text-muted-foreground">{design.name}</span>
+            <span className="ml-2 text-fg-muted">{design.name}</span>
           </SelectItem>
         ))}
 
         {/* Library designs (if any) - shown separately */}
         {libraryDesigns.length > 0 && regularDesigns.length > 0 && (
-          <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
+          <div className="px-2 py-1.5 text-xs font-semibold text-fg-muted">
             Libraries
           </div>
         )}
         {libraryDesigns.map((design) => (
           <SelectItem key={design.id} value={design.id}>
             <span className="font-medium">{design.code}</span>
-            <span className="ml-2 text-muted-foreground">{design.name}</span>
+            <span className="ml-2 text-fg-muted">{design.name}</span>
           </SelectItem>
         ))}
       </SelectContent>

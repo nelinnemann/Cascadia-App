@@ -8,6 +8,7 @@ import type {
   SystemElementKind,
 } from '@/items/types/system-element'
 import type { DataGridColumn, Row } from '@/components/ui'
+import type { ServerDataGridProps } from '@/hooks/useServerDataGrid'
 import {
   SYSTEM_ELEMENT_KINDS,
   SYSTEM_ELEMENT_KIND_LABELS,
@@ -31,11 +32,11 @@ interface SystemElementTableProps {
   elements: Array<SystemElement>
   onEdit?: (element: SystemElement) => void
   onDelete?: (element: SystemElement) => void
-  // Server-side pagination
-  serverSidePagination?: boolean
-  totalRows?: number
-  onPageChange?: (page: number, pageSize: number) => void
-  isLoading?: boolean
+  /**
+   * The page's `useServerDataGrid().dataGridProps`: paging, sorting, filtering
+   * and search all run on the server and stay in the URL.
+   */
+  grid?: ServerDataGridProps
 }
 
 /** The kind as a label; an unknown value (a hand-edited row) shows as is. */
@@ -50,10 +51,7 @@ export function SystemElementTable({
   elements,
   onEdit,
   onDelete,
-  serverSidePagination,
-  totalRows,
-  onPageChange,
-  isLoading,
+  grid,
 }: SystemElementTableProps) {
   // State filter options and badges come from the type's lifecycle
   // configuration, not from a list in code
@@ -76,7 +74,7 @@ export function SystemElementTable({
           <Link
             to="/system-elements/$id"
             params={{ id: row.original.id }}
-            className="font-medium text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-medium text-accent-fg hover:text-accent-fg hover:underline"
           >
             {row.original.itemNumber}
           </Link>
@@ -136,7 +134,7 @@ export function SystemElementTable({
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon" variant="ghost" className="h-8 w-8">
+          <Button size="icon-sm" variant="ghost">
             <MoreVertical className="h-4 w-4" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -161,7 +159,7 @@ export function SystemElementTable({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => onDelete(element)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -192,7 +190,7 @@ export function SystemElementTable({
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => onDelete(element)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -211,6 +209,7 @@ export function SystemElementTable({
 
   return (
     <DataGrid
+      layoutKey="system-elements"
       data={elements}
       columns={columns}
       getRowId={(row) => row.id ?? row.itemNumber ?? ''}
@@ -222,10 +221,7 @@ export function SystemElementTable({
       emptyMessage="No system elements found"
       emptyDescription="Create your first system element to get started"
       exportFilename="system-elements"
-      serverSidePagination={serverSidePagination}
-      totalRows={totalRows}
-      onPageChange={onPageChange}
-      isLoading={isLoading}
+      {...grid}
     />
   )
 }

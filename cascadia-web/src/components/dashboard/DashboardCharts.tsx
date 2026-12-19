@@ -43,13 +43,21 @@ interface DashboardChartsProps {
   tasksByPriority: Array<CategoryDataPoint>
 }
 
-// Color palettes
-const PART_TYPE_COLORS = ['#06b6d4', '#6b7280', '#22c55e', '#a3a3a3', '#3b82f6'] // cyan, gray, green, neutral, blue
+// Series colours come from the theme tokens in src/styles.css, so the charts
+// follow the accent and the light/dark switch like the rest of the page. SVG
+// fills accept var() directly.
+const PART_TYPE_COLORS = [
+  'var(--accent)',
+  'var(--graphite-400)',
+  'var(--blueprint-300)',
+  'var(--graphite-300)',
+  'var(--blueprint-800)',
+]
 const PRIORITY_COLORS: Record<string, string> = {
-  high: '#ef4444',
-  medium: '#f59e0b',
-  low: '#22c55e',
-  Unspecified: '#6b7280',
+  high: 'var(--danger)',
+  medium: 'var(--warning)',
+  low: 'var(--graphite-400)',
+  Unspecified: 'var(--graphite-300)',
 }
 
 // Recharts renders tooltips into an inline-styled div, so Tailwind's dark:
@@ -82,7 +90,7 @@ export function ChangeOrdersChart({ data }: { data: Array<WeeklyDataPoint> }) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-lg">Change Orders Opened</CardTitle>
+        <CardTitle className="text-sm">Change Orders Opened</CardTitle>
         <CardDescription>Last 7 days ({total} total)</CardDescription>
       </CardHeader>
       <CardContent>
@@ -92,20 +100,17 @@ export function ChangeOrdersChart({ data }: { data: Array<WeeklyDataPoint> }) {
               data={data}
               margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
             >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                className="stroke-slate-200 dark:stroke-slate-700"
-              />
+              <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
               <XAxis
                 dataKey="date"
                 tickFormatter={formatShortDate}
                 tick={{ fill: 'currentColor', fontSize: 12 }}
-                className="text-slate-600 dark:text-slate-400"
+                className="text-fg-secondary"
               />
               <YAxis
                 allowDecimals={false}
                 tick={{ fill: 'currentColor', fontSize: 12 }}
-                className="text-slate-600 dark:text-slate-400"
+                className="text-fg-secondary"
               />
               <Tooltip
                 labelFormatter={(value) => formatDate(String(value))}
@@ -113,7 +118,7 @@ export function ChangeOrdersChart({ data }: { data: Array<WeeklyDataPoint> }) {
               />
               <Bar
                 dataKey="count"
-                fill="#f97316"
+                fill="var(--accent)"
                 radius={[4, 4, 0, 0]}
                 name="Change Orders"
               />
@@ -131,7 +136,7 @@ export function PartsReleasedChart({ data }: { data: Array<WeeklyDataPoint> }) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-lg">Parts Released</CardTitle>
+        <CardTitle className="text-sm">Parts Released</CardTitle>
         <CardDescription>Last 7 days ({total} total)</CardDescription>
       </CardHeader>
       <CardContent>
@@ -141,20 +146,17 @@ export function PartsReleasedChart({ data }: { data: Array<WeeklyDataPoint> }) {
               data={data}
               margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
             >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                className="stroke-slate-200 dark:stroke-slate-700"
-              />
+              <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
               <XAxis
                 dataKey="date"
                 tickFormatter={formatShortDate}
                 tick={{ fill: 'currentColor', fontSize: 12 }}
-                className="text-slate-600 dark:text-slate-400"
+                className="text-fg-secondary"
               />
               <YAxis
                 allowDecimals={false}
                 tick={{ fill: 'currentColor', fontSize: 12 }}
-                className="text-slate-600 dark:text-slate-400"
+                className="text-fg-secondary"
               />
               <Tooltip
                 labelFormatter={(value) => formatDate(String(value))}
@@ -162,7 +164,7 @@ export function PartsReleasedChart({ data }: { data: Array<WeeklyDataPoint> }) {
               />
               <Bar
                 dataKey="count"
-                fill="#22c55e"
+                fill="var(--success)"
                 radius={[4, 4, 0, 0]}
                 name="Parts Released"
               />
@@ -181,11 +183,11 @@ export function PartTypeChart({ data }: { data: Array<CategoryDataPoint> }) {
     return (
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-lg">Parts by Type</CardTitle>
+          <CardTitle className="text-sm">Parts by Type</CardTitle>
           <CardDescription>Distribution of part types</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="h-[200px] flex items-center justify-center text-slate-500 dark:text-slate-400">
+          <div className="h-[200px] flex items-center justify-center text-fg-muted">
             No parts data available
           </div>
         </CardContent>
@@ -196,7 +198,7 @@ export function PartTypeChart({ data }: { data: Array<CategoryDataPoint> }) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-lg">Parts by Type</CardTitle>
+        <CardTitle className="text-sm">Parts by Type</CardTitle>
         <CardDescription>{total} total parts</CardDescription>
       </CardHeader>
       <CardContent>
@@ -224,12 +226,19 @@ export function PartTypeChart({ data }: { data: Array<CategoryDataPoint> }) {
                 formatter={(value) => [`${value} parts`, '']}
               />
               <Legend
+                wrapperStyle={{ fontSize: 12 }}
                 formatter={(value: string) => {
                   const item = data.find((d) => d.name === value)
                   const percent = item
                     ? ((item.value / total) * 100).toFixed(0)
                     : 0
-                  return `${value} (${percent}%)`
+                  // Recharts paints legend text in the series colour; keep
+                  // the swatch coloured and the words readable.
+                  return (
+                    <span className="text-fg-secondary">
+                      {value} ({percent}%)
+                    </span>
+                  )
                 }}
               />
             </PieChart>
@@ -259,11 +268,11 @@ export function TasksByPriorityChart({
     return (
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-lg">Open Tasks by Priority</CardTitle>
+          <CardTitle className="text-sm">Open Tasks by Priority</CardTitle>
           <CardDescription>Task distribution by priority level</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="h-[200px] flex items-center justify-center text-slate-500 dark:text-slate-400">
+          <div className="h-[200px] flex items-center justify-center text-fg-muted">
             No open tasks
           </div>
         </CardContent>
@@ -274,7 +283,7 @@ export function TasksByPriorityChart({
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-lg">Open Tasks by Priority</CardTitle>
+        <CardTitle className="text-sm">Open Tasks by Priority</CardTitle>
         <CardDescription>{total} open tasks</CardDescription>
       </CardHeader>
       <CardContent>
@@ -285,21 +294,18 @@ export function TasksByPriorityChart({
               layout="vertical"
               margin={{ top: 10, right: 30, left: 60, bottom: 0 }}
             >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                className="stroke-slate-200 dark:stroke-slate-700"
-              />
+              <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
               <XAxis
                 type="number"
                 allowDecimals={false}
                 tick={{ fill: 'currentColor', fontSize: 12 }}
-                className="text-slate-600 dark:text-slate-400"
+                className="text-fg-secondary"
               />
               <YAxis
                 dataKey="name"
                 type="category"
                 tick={{ fill: 'currentColor', fontSize: 12 }}
-                className="text-slate-600 dark:text-slate-400"
+                className="text-fg-secondary"
                 width={50}
               />
               <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} />

@@ -6,6 +6,7 @@ import { useCallback } from 'react'
 import { Edit, Eye, MoreVertical, Trash2 } from 'lucide-react'
 import type { TestCase } from '@/items/types/testcase'
 import type { DataGridColumn, Row } from '@/components/ui'
+import type { ServerDataGridProps } from '@/hooks/useServerDataGrid'
 import { Badge, Button, DataGrid } from '@/components/ui'
 import {
   DropdownMenu,
@@ -25,11 +26,11 @@ interface TestCaseTableProps {
   testCases: Array<TestCase>
   onEdit?: (testCase: TestCase) => void
   onDelete?: (testCase: TestCase) => void
-  // Server-side pagination
-  serverSidePagination?: boolean
-  totalRows?: number
-  onPageChange?: (page: number, pageSize: number) => void
-  isLoading?: boolean
+  /**
+   * The page's `useServerDataGrid().dataGridProps`: paging, sorting, filtering
+   * and search all run on the server and stay in the URL.
+   */
+  grid?: ServerDataGridProps
 }
 
 const executionColors: Record<
@@ -46,10 +47,7 @@ export function TestCaseTable({
   testCases,
   onEdit,
   onDelete,
-  serverSidePagination,
-  totalRows,
-  onPageChange,
-  isLoading,
+  grid,
 }: TestCaseTableProps) {
   // State filter options and badges come from the TestCase lifecycle's
   // configuration, not from a list in code
@@ -72,7 +70,7 @@ export function TestCaseTable({
           <Link
             to="/test-cases/$id"
             params={{ id: row.original.id }}
-            className="font-medium text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-medium text-accent-fg hover:text-accent-fg hover:underline"
           >
             {row.original.itemNumber}
           </Link>
@@ -151,7 +149,7 @@ export function TestCaseTable({
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon" variant="ghost" className="h-8 w-8">
+          <Button size="icon-sm" variant="ghost">
             <MoreVertical className="h-4 w-4" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -176,7 +174,7 @@ export function TestCaseTable({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => onDelete(testCase)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -207,7 +205,7 @@ export function TestCaseTable({
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => onDelete(testCase)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -226,6 +224,7 @@ export function TestCaseTable({
 
   return (
     <DataGrid
+      layoutKey="test-cases"
       data={testCases}
       columns={columns}
       getRowId={(row) => row.id ?? row.itemNumber ?? ''}
@@ -237,10 +236,7 @@ export function TestCaseTable({
       emptyMessage="No test cases found"
       emptyDescription="Create your first test case to get started"
       exportFilename="test-cases"
-      serverSidePagination={serverSidePagination}
-      totalRows={totalRows}
-      onPageChange={onPageChange}
-      isLoading={isLoading}
+      {...grid}
     />
   )
 }

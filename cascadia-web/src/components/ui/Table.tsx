@@ -5,16 +5,31 @@ import { forwardRef } from 'react'
 import type { HTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from 'react'
 import { cn } from '@/utils'
 
-const Table = forwardRef<HTMLTableElement, HTMLAttributes<HTMLTableElement>>(
-  ({ className, ...props }, ref) => (
-    <div className="relative w-full overflow-auto">
+interface TableProps extends HTMLAttributes<HTMLTableElement> {
+  /**
+   * Wrap the table in its own scrolling box (the default). Pass `false` when
+   * the table already sits inside a box that scrolls: a sticky header sticks
+   * to the nearest scrolling ancestor, and a second one in between would pin
+   * it to a box that never moves.
+   */
+  scrollContainer?: boolean
+}
+
+const Table = forwardRef<HTMLTableElement, TableProps>(
+  ({ className, scrollContainer = true, ...props }, ref) => {
+    const table = (
       <table
         ref={ref}
         className={cn('w-full caption-bottom text-sm', className)}
         {...props}
       />
-    </div>
-  ),
+    )
+    return scrollContainer ? (
+      <div className="relative w-full overflow-auto">{table}</div>
+    ) : (
+      table
+    )
+  },
 )
 Table.displayName = 'Table'
 
@@ -25,7 +40,7 @@ const TableHeader = forwardRef<
   <thead
     ref={ref}
     className={cn(
-      '[&_tr]:border-b [&_tr]:border-slate-300 dark:[&_tr]:border-slate-700',
+      'bg-surface-muted [&_tr]:border-b [&_tr]:border-border-strong',
       className,
     )}
     {...props}
@@ -52,7 +67,7 @@ const TableFooter = forwardRef<
   <tfoot
     ref={ref}
     className={cn(
-      'border-t border-slate-300 dark:border-slate-700 bg-slate-100/50 font-medium [&>tr]:last:border-b-0 dark:bg-slate-800/50',
+      'border-t border-border-strong bg-surface-muted/50 font-medium [&>tr]:last:border-b-0',
       className,
     )}
     {...props}
@@ -67,7 +82,7 @@ const TableRow = forwardRef<
   <tr
     ref={ref}
     className={cn(
-      'border-b border-slate-300 dark:border-slate-700 transition-colors hover:bg-slate-100/50 data-[state=selected]:bg-slate-100 dark:hover:bg-slate-800/50 dark:data-[state=selected]:bg-slate-800',
+      'border-b border-border-strong transition-colors hover:bg-surface-muted/50 data-[state=selected]:bg-surface-muted',
       className,
     )}
     {...props}
@@ -82,7 +97,7 @@ const TableHead = forwardRef<
   <th
     ref={ref}
     className={cn(
-      'h-7 px-2 text-left align-middle text-xs font-medium text-slate-500 [&:has([role=checkbox])]:pr-0 dark:text-slate-400',
+      'h-7 px-2 text-left align-middle text-xs font-medium text-fg-muted [&:has([role=checkbox])]:pr-0',
       className,
     )}
     {...props}
@@ -97,7 +112,7 @@ const TableCell = forwardRef<
   <td
     ref={ref}
     className={cn(
-      'h-6 py-0 px-2 align-middle text-sm [&:has([role=checkbox])]:pr-0',
+      'h-7 py-0 px-2 align-middle text-[13px] [&:has([role=checkbox])]:pr-0',
       className,
     )}
     {...props}
@@ -111,7 +126,7 @@ const TableCaption = forwardRef<
 >(({ className, ...props }, ref) => (
   <caption
     ref={ref}
-    className={cn('mt-4 text-sm text-slate-500 dark:text-slate-400', className)}
+    className={cn('mt-4 text-sm text-fg-muted', className)}
     {...props}
   />
 ))

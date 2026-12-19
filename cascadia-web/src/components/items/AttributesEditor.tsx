@@ -124,17 +124,12 @@ export function AttributesEditor({
       <div className={cn('border rounded-lg', className)}>
         <CollapsibleTrigger
           className={cn(
-            'flex w-full items-center justify-between text-left hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors',
+            'flex w-full items-center justify-between text-left hover:bg-surface-muted rounded-lg transition-colors',
             compact ? 'px-3 py-2' : 'p-4',
           )}
         >
           <div className="flex items-center gap-3">
-            <span
-              className={cn(
-                'font-semibold leading-none tracking-tight',
-                compact ? 'text-sm' : 'text-2xl',
-              )}
-            >
+            <span className="text-sm font-semibold leading-none">
               Custom Attributes
             </span>
             {attributeCount > 0 && (
@@ -146,9 +141,7 @@ export function AttributesEditor({
         <CollapsibleContent>
           <div className={cn('space-y-3', compact ? 'px-3 pb-3' : 'px-4 pb-4')}>
             {entries.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-2">
-                {emptyMessage}
-              </p>
+              <p className="text-sm text-fg-muted py-2">{emptyMessage}</p>
             ) : (
               <div className="space-y-2">
                 {entries.map(([key, val], index) => {
@@ -172,10 +165,7 @@ export function AttributesEditor({
                         value={formatAttributeValue(val)}
                         onChange={(e) => handleValueChange(key, e.target.value)}
                         placeholder="Value"
-                        className={cn(
-                          'flex-1',
-                          !isText && 'text-muted-foreground',
-                        )}
+                        className={cn('flex-1', !isText && 'text-fg-muted')}
                         disabled={disabled}
                         readOnly={!isText}
                         title={
@@ -185,12 +175,13 @@ export function AttributesEditor({
                         }
                       />
                       <Button
+                        aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"
                         onClick={() => handleRemove(key)}
                         disabled={disabled}
-                        className="text-red-500 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/20 shrink-0"
+                        className="text-danger-fg hover:text-danger-fg hover:bg-danger-soft shrink-0"
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>

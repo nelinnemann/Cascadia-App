@@ -47,10 +47,12 @@ function FieldLabel({
   labelId?: string
 }) {
   const marker =
-    required && isEditing ? <span className="text-red-500 ml-1">*</span> : null
+    required && isEditing ? (
+      <span className="text-danger-fg ml-1">*</span>
+    ) : null
 
   return (
-    <dt className="text-sm font-medium text-slate-500 dark:text-slate-400">
+    <dt className="text-sm font-medium text-fg-muted">
       {isEditing && htmlFor ? (
         <label htmlFor={htmlFor}>{label}</label>
       ) : (
@@ -105,9 +107,7 @@ export function ViewEditText({
             data-testid={testId}
           />
         ) : (
-          <span className="text-lg text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md">
-            {value || emptyText}
-          </span>
+          <span className="text-sm text-fg">{value || emptyText}</span>
         )}
       </dd>
     </div>
@@ -155,7 +155,7 @@ export function ViewEditTextarea({
             className="w-full"
           />
         ) : (
-          <span className="text-slate-900 dark:text-white whitespace-pre-wrap bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md block">
+          <span className="text-sm text-fg whitespace-pre-wrap block">
             {value || emptyText}
           </span>
         )}
@@ -217,7 +217,7 @@ export function ViewEditSelect({
             </SelectContent>
           </Select>
         ) : (
-          <span className="text-lg text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md">
+          <span className="text-sm text-fg">
             {selectedOption?.label || emptyText}
           </span>
         )}
@@ -301,15 +301,13 @@ export function ViewEditNumber({
                 </SelectContent>
               </Select>
             ) : unit ? (
-              <span className="flex items-center text-slate-600 dark:text-slate-400 px-2">
+              <span className="flex items-center text-fg-secondary px-2">
                 {unit}
               </span>
             ) : null}
           </div>
         ) : (
-          <span className="text-lg text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md">
-            {displayValue}
-          </span>
+          <span className="text-sm text-fg">{displayValue}</span>
         )}
       </dd>
     </div>
@@ -375,7 +373,7 @@ export function ViewEditCurrency({
                 </SelectContent>
               </Select>
             ) : (
-              <span className="flex items-center text-slate-600 dark:text-slate-400 px-2">
+              <span className="flex items-center text-fg-secondary px-2">
                 {currency}
               </span>
             )}
@@ -390,9 +388,7 @@ export function ViewEditCurrency({
             />
           </div>
         ) : (
-          <span className="text-lg font-semibold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md">
-            {displayValue}
-          </span>
+          <span className="text-sm font-medium text-fg">{displayValue}</span>
         )}
       </dd>
     </div>
@@ -456,7 +452,7 @@ export function ViewEditBadge({
         ) : value ? (
           <Badge variant={badgeVariant}>{selectedOption?.label || value}</Badge>
         ) : (
-          <span className="text-slate-500">{emptyText}</span>
+          <span className="text-fg-muted">{emptyText}</span>
         )}
       </dd>
     </div>
@@ -482,8 +478,8 @@ export function ViewEditStatic({
       <FieldLabel label={label} isEditing={false} />
       <dd
         className={cn(
-          'mt-1 text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md inline-block',
-          mono && 'text-sm font-mono text-slate-600 dark:text-slate-400',
+          'mt-1 text-sm text-fg inline-block',
+          mono && 'text-sm font-mono text-fg-secondary',
         )}
       >
         {value || '-'}

@@ -522,7 +522,7 @@ export function ReportBuilder({
                     type="checkbox"
                     checked={field.state.value}
                     onChange={(e) => field.handleChange(e.target.checked)}
-                    className="w-4 h-4 rounded border-gray-300 dark:border-gray-700"
+                    className="w-4 h-4 rounded border-border-strong"
                   />
                   <span className="text-sm">Make this report public</span>
                 </label>
@@ -546,7 +546,7 @@ export function ReportBuilder({
           {(field) => (
             <>
               {field.state.meta.errors.length > 0 && (
-                <p className="text-sm text-red-500 mb-4">
+                <p className="text-sm text-danger-fg mb-4">
                   {String(field.state.meta.errors[0])}
                 </p>
               )}
@@ -556,10 +556,11 @@ export function ReportBuilder({
                   (column: ReportColumn, index: number) => (
                     <div
                       key={index}
-                      className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg"
+                      className="flex items-center gap-3 p-3 bg-surface-muted rounded-lg"
                     >
                       <div className="flex flex-col gap-1">
                         <Button
+                          aria-label="Move up"
                           type="button"
                           variant="ghost"
                           size="sm"
@@ -570,6 +571,7 @@ export function ReportBuilder({
                           <ChevronUp className="w-4 h-4" />
                         </Button>
                         <Button
+                          aria-label="Move down"
                           type="button"
                           variant="ghost"
                           size="sm"
@@ -587,7 +589,7 @@ export function ReportBuilder({
                           updateColumn(index, 'fieldPath', value)
                         }
                       >
-                        <SelectTrigger className="w-48">
+                        <SelectTrigger aria-label="Field" className="w-48">
                           <SelectValue placeholder="Select field" />
                         </SelectTrigger>
                         <SelectContent>
@@ -614,7 +616,7 @@ export function ReportBuilder({
                           updateColumn(index, 'formatType', value)
                         }
                       >
-                        <SelectTrigger className="w-32">
+                        <SelectTrigger aria-label="Format" className="w-32">
                           <SelectValue placeholder="Format" />
                         </SelectTrigger>
                         <SelectContent>
@@ -627,12 +629,13 @@ export function ReportBuilder({
                       </Select>
 
                       <Button
+                        aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="sm"
                         onClick={() => removeColumn(index)}
                         disabled={field.state.value.length === 1}
-                        className="text-red-500 hover:text-red-700 dark:hover:text-red-300"
+                        className="text-danger-fg hover:text-danger-fg"
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
@@ -659,7 +662,7 @@ export function ReportBuilder({
           {(field) => (
             <>
               {field.state.value.length === 0 ? (
-                <p className="text-sm text-gray-500">
+                <p className="text-sm text-fg-muted">
                   No filters configured. All matching items will be included.
                 </p>
               ) : (
@@ -668,7 +671,7 @@ export function ReportBuilder({
                     (filter: ReportFilter, index: number) => (
                       <div
                         key={index}
-                        className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg"
+                        className="flex items-center gap-3 p-3 bg-surface-muted rounded-lg"
                       >
                         <Select
                           value={filter.fieldPath}
@@ -676,7 +679,7 @@ export function ReportBuilder({
                             updateFilter(index, 'fieldPath', value)
                           }
                         >
-                          <SelectTrigger className="w-48">
+                          <SelectTrigger aria-label="Field" className="w-48">
                             <SelectValue placeholder="Select field" />
                           </SelectTrigger>
                           <SelectContent>
@@ -694,7 +697,7 @@ export function ReportBuilder({
                             updateFilter(index, 'operator', value)
                           }
                         >
-                          <SelectTrigger className="w-48">
+                          <SelectTrigger aria-label="Operator" className="w-48">
                             <SelectValue placeholder="Operator" />
                           </SelectTrigger>
                           <SelectContent>
@@ -731,11 +734,12 @@ export function ReportBuilder({
                         )}
 
                         <Button
+                          aria-label="Delete"
                           type="button"
                           variant="ghost"
                           size="sm"
                           onClick={() => removeFilter(index)}
-                          className="text-red-500 hover:text-red-700 dark:hover:text-red-300"
+                          className="text-danger-fg hover:text-danger-fg"
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
@@ -763,7 +767,7 @@ export function ReportBuilder({
           {(field) => (
             <>
               {field.state.value.length === 0 ? (
-                <p className="text-sm text-gray-500">
+                <p className="text-sm text-fg-muted">
                   No sorting configured. Results will be sorted by Modified At
                   descending.
                 </p>
@@ -772,9 +776,9 @@ export function ReportBuilder({
                   {field.state.value.map((sort: ReportSort, index: number) => (
                     <div
                       key={index}
-                      className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg"
+                      className="flex items-center gap-3 p-3 bg-surface-muted rounded-lg"
                     >
-                      <span className="text-sm font-medium text-gray-500 w-8">
+                      <span className="text-sm font-medium text-fg-muted w-8">
                         #{index + 1}
                       </span>
 
@@ -784,7 +788,7 @@ export function ReportBuilder({
                           updateSort(index, 'fieldPath', value)
                         }
                       >
-                        <SelectTrigger className="w-48">
+                        <SelectTrigger aria-label="Field" className="w-48">
                           <SelectValue placeholder="Select field" />
                         </SelectTrigger>
                         <SelectContent>
@@ -802,7 +806,7 @@ export function ReportBuilder({
                           updateSort(index, 'direction', value)
                         }
                       >
-                        <SelectTrigger className="w-40">
+                        <SelectTrigger aria-label="Direction" className="w-40">
                           <SelectValue placeholder="Direction" />
                         </SelectTrigger>
                         <SelectContent>
@@ -812,11 +816,12 @@ export function ReportBuilder({
                       </Select>
 
                       <Button
+                        aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="sm"
                         onClick={() => removeSort(index)}
-                        className="text-red-500 hover:text-red-700 dark:hover:text-red-300"
+                        className="text-danger-fg hover:text-danger-fg"
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>

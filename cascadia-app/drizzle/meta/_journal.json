@@ -169,6 +169,13 @@
       "when": 1797300002000,
       "tag": "0023_drop_vault_latest_unique_index",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797318728706,
+      "tag": "0024_cad_file_structures",
+      "breakpoints": true
     }
   ]
 }

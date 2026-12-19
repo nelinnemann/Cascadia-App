@@ -5,7 +5,7 @@ import { Link } from '@tanstack/react-router'
 import { useCallback } from 'react'
 import { Edit, Eye, MoreVertical, Trash2 } from 'lucide-react'
 import type { Task } from '@cascadia/commons/items/types/task'
-import type { DataGridColumn, Row } from '@/components/ui'
+import type { ColumnFiltersState, DataGridColumn, Row } from '@/components/ui'
 import { Badge, Button, DataGrid } from '@/components/ui'
 import {
   DropdownMenu,
@@ -25,6 +25,9 @@ interface TaskTableProps {
   items: Array<Task>
   onEdit?: (task: Task) => void
   onDelete?: (task: Task) => void
+  /** Held by the page, so its state chips and the State column agree. */
+  columnFilters?: ColumnFiltersState
+  onColumnFiltersChange?: (filters: ColumnFiltersState) => void
 }
 
 const priorityColors: Record<
@@ -46,7 +49,13 @@ const formatDate = (date?: string | Date) => {
   }
 }
 
-export function TaskTable({ items, onEdit, onDelete }: TaskTableProps) {
+export function TaskTable({
+  items,
+  onEdit,
+  onDelete,
+  columnFilters,
+  onColumnFiltersChange,
+}: TaskTableProps) {
   // State filter options and badges come from the Task lifecycle's
   // configuration, not from a list in code
   const { data: lifecycle } = useLifecyclePhases('Task')
@@ -68,7 +77,7 @@ export function TaskTable({ items, onEdit, onDelete }: TaskTableProps) {
           <Link
             to="/tasks/$id"
             params={{ id: row.original.id }}
-            className="font-medium text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-medium text-accent-fg hover:text-accent-fg hover:underline"
           >
             {row.original.itemNumber}
           </Link>
@@ -159,7 +168,7 @@ export function TaskTable({ items, onEdit, onDelete }: TaskTableProps) {
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon" variant="ghost" className="h-8 w-8">
+          <Button size="icon-sm" variant="ghost">
             <MoreVertical className="h-4 w-4" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -184,7 +193,7 @@ export function TaskTable({ items, onEdit, onDelete }: TaskTableProps) {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => onDelete(task)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -215,7 +224,7 @@ export function TaskTable({ items, onEdit, onDelete }: TaskTableProps) {
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => onDelete(task)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -234,6 +243,7 @@ export function TaskTable({ items, onEdit, onDelete }: TaskTableProps) {
 
   return (
     <DataGrid
+      layoutKey="tasks"
       data={items}
       columns={columns}
       getRowId={(row) => row.id ?? row.itemNumber ?? ''}
@@ -245,6 +255,8 @@ export function TaskTable({ items, onEdit, onDelete }: TaskTableProps) {
       emptyMessage="No tasks found"
       emptyDescription="Create your first task to get started"
       exportFilename="tasks"
+      columnFilters={columnFilters}
+      onColumnFiltersChange={onColumnFiltersChange}
     />
   )
 }

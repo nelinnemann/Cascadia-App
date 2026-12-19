@@ -98,10 +98,7 @@ function SearchResultsPage() {
           const Icon = getItemTypeIcon(row.original.itemType)
           return (
             <span className="flex items-center gap-2 text-sm">
-              <Icon
-                size={16}
-                className="text-slate-500 dark:text-slate-400 shrink-0"
-              />
+              <Icon size={16} className="text-fg-muted shrink-0" />
               {getItemTypeLabel(row.original.itemType)}
             </span>
           )
@@ -119,7 +116,7 @@ function SearchResultsPage() {
           return path ? (
             <Link
               to={path}
-              className="font-medium text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+              className="font-medium text-accent-fg hover:text-accent-fg hover:underline"
             >
               {row.original.itemNumber}
             </Link>
@@ -182,7 +179,7 @@ function SearchResultsPage() {
             <span className="text-sm">
               <span className="font-mono">{row.original.designCode}</span>
               {row.original.designName && (
-                <span className="text-slate-500 dark:text-slate-400">
+                <span className="text-fg-muted">
                   {' '}
                   · {row.original.designName}
                 </span>
@@ -212,10 +209,8 @@ function SearchResultsPage() {
   return (
     <PageContainer>
       <div>
-        <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-          Search Results
-        </h1>
-        <p className="text-slate-600 dark:text-slate-400 mt-2">
+        <h1 className="text-xl font-semibold text-fg">Search Results</h1>
+        <p className="text-sm text-fg-muted mt-0.5">
           {term
             ? `Items matching "${term}" across all item types`
             : 'Search and filter items across all item types'}

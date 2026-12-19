@@ -128,7 +128,7 @@ export function StateApproversPanel({
   if (loading) {
     return (
       <div className="flex items-center justify-center py-4">
-        <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+        <Loader2 className="h-4 w-4 animate-spin text-fg-subtle" />
       </div>
     )
   }
@@ -153,7 +153,7 @@ export function StateApproversPanel({
 
       {/* Add Approver Form */}
       {showAddForm && (
-        <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-md space-y-2">
+        <div className="p-3 bg-surface-muted rounded-md space-y-2">
           <div className="flex gap-2">
             <Select
               value={newApproverType}
@@ -162,7 +162,10 @@ export function StateApproversPanel({
                 setNewApproverId('')
               }}
             >
-              <SelectTrigger className="h-7 text-xs w-20">
+              <SelectTrigger
+                aria-label="Approver type"
+                className="h-7 text-xs w-20"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -172,7 +175,10 @@ export function StateApproversPanel({
             </Select>
 
             <Select value={newApproverId} onValueChange={setNewApproverId}>
-              <SelectTrigger className="h-7 text-xs flex-1">
+              <SelectTrigger
+                aria-label="Approver"
+                className="h-7 text-xs flex-1"
+              >
                 <SelectValue placeholder={`Select ${newApproverType}...`} />
               </SelectTrigger>
               <SelectContent>
@@ -196,11 +202,9 @@ export function StateApproversPanel({
               type="checkbox"
               checked={newApproverRequired}
               onChange={(e) => setNewApproverRequired(e.target.checked)}
-              className="rounded border-slate-300 dark:border-slate-600 h-3 w-3"
+              className="rounded border-border-strong h-3 w-3"
             />
-            <span className="text-xs text-slate-600 dark:text-slate-400">
-              Required
-            </span>
+            <span className="text-xs text-fg-secondary">Required</span>
           </label>
 
           <div className="flex gap-2 justify-end">
@@ -231,7 +235,7 @@ export function StateApproversPanel({
 
       {/* Approvers List */}
       {approvers.length === 0 && !showAddForm ? (
-        <p className="text-xs text-slate-500 dark:text-slate-400 italic">
+        <p className="text-xs text-fg-muted italic">
           No approvers configured. Anyone can transition from this state.
         </p>
       ) : (
@@ -239,12 +243,12 @@ export function StateApproversPanel({
           {approvers.map((approver) => (
             <div
               key={approver.id}
-              className="flex items-center gap-2 p-2 bg-slate-50 dark:bg-slate-800 rounded-md"
+              className="flex items-center gap-2 p-2 bg-surface-muted rounded-md"
             >
               {approver.approverType === 'role' ? (
-                <Users className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
+                <Users className="h-3.5 w-3.5 text-fg-subtle flex-shrink-0" />
               ) : (
-                <User className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
+                <User className="h-3.5 w-3.5 text-fg-subtle flex-shrink-0" />
               )}
               <span className="text-xs flex-1 truncate">
                 {approver.approverName || 'Unknown'}
@@ -257,17 +261,18 @@ export function StateApproversPanel({
                     handleToggleRequired(approver.id, e.target.checked)
                   }
                   disabled={saving}
-                  className="rounded border-slate-300 dark:border-slate-600 h-3 w-3"
+                  className="rounded border-border-strong h-3 w-3"
                 />
-                <span className="text-xs text-slate-500">Req</span>
+                <span className="text-xs text-fg-muted">Req</span>
               </label>
               <Button
+                aria-label="Delete"
                 type="button"
                 variant="ghost"
                 size="icon"
                 onClick={() => handleRemoveApprover(approver.id)}
                 disabled={saving}
-                className="h-5 w-5 text-slate-400 hover:text-red-500"
+                className="h-5 w-5 text-fg-subtle hover:text-danger-fg"
               >
                 <Trash2 className="h-3 w-3" />
               </Button>

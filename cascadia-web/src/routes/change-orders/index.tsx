@@ -6,17 +6,10 @@ import { Plus } from 'lucide-react'
 import { z } from 'zod'
 import type { ChangeOrder } from '@cascadia/commons/items/types/change-order'
 import type { ItemFilters } from '@/query'
-import { PageContainer } from '@/components/layout'
+import { PageContainer, PageHeader } from '@/components/layout'
 import { ChangeOrderTable } from '@/components/change-orders/ChangeOrderTable'
 import { useServerDataGrid } from '@/hooks/useServerDataGrid'
-import {
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui'
+import { Button } from '@/components/ui'
 import { useAlertDialog } from '@/hooks/useAlertDialog'
 import { useErrorHandler } from '@/hooks/useErrorHandler'
 import {
@@ -28,7 +21,11 @@ import {
   useInvalidateResources,
 } from '@/query'
 import { apiFetch } from '@/api/client'
-import { LifecycleStateCards } from '@/components/items/LifecycleStateCards'
+import {
+  LifecycleStateChips,
+  selectedStateIds,
+  withSelectedStateIds,
+} from '@/components/items/LifecycleStateChips'
 
 // The states behind the stat cards, counted in one request rather than one
 // probe request each.
@@ -41,6 +38,14 @@ const changeOrdersSearchSchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).optional(),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().optional(),
+  // One per filterable column of the table: a key the schema drops is a
+  // filter that cannot round-trip through the URL.
+  filter_itemNumber: z.coerce.string().optional(),
+  filter_name: z.coerce.string().optional(),
+  filter_changeType: z.coerce.string().optional(),
+  filter_priority: z.coerce.string().optional(),
+  filter_state: z.coerce.string().optional(),
+  filter_riskLevel: z.coerce.string().optional(),
   programId: z.string().uuid().optional(),
   designId: z.string().uuid().optional(),
   createNew: z.boolean().optional(),
@@ -93,13 +98,11 @@ function ChangeOrdersListPage() {
 
   const filters = changeOrderFilters(searchParams)
 
-  const {
-    items: changeOrders,
-    total,
-    dataGridProps,
-  } = useServerDataGrid<ChangeOrder>({
-    query: itemGridQuery<ChangeOrder>(filters),
-  })
+  const { items: changeOrders, dataGridProps } = useServerDataGrid<ChangeOrder>(
+    {
+      query: itemGridQuery<ChangeOrder>(filters),
+    },
+  )
 
   // Navigate to detail page for editing
   const handleEditChangeOrder = (changeOrder: ChangeOrder) => {
@@ -137,53 +140,33 @@ function ChangeOrdersListPage() {
 
   return (
     <PageContainer>
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            Change Orders
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-2">
-            Manage engineering change orders and impact assessments
-          </p>
-        </div>
+      <PageHeader title="Change Orders">
         <Link to="/change-orders/new">
           <Button>
             <Plus className="h-4 w-4 mr-2" />
             Create Change Order
           </Button>
         </Link>
-      </div>
+      </PageHeader>
 
-      {/* Stats — one card per lifecycle state, from configuration */}
-      <LifecycleStateCards
+      {/* One chip per lifecycle state that has rows, from configuration */}
+      <LifecycleStateChips
         itemType="ChangeOrder"
         filters={filters}
-        total={total}
-        totalLabel="Total Change Orders"
+        selected={selectedStateIds(dataGridProps.columnFilters)}
+        onSelectedChange={(stateIds) =>
+          dataGridProps.onColumnFiltersChange(
+            withSelectedStateIds(dataGridProps.columnFilters, stateIds),
+          )
+        }
       />
 
-      {/* Change Orders Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>All Change Orders</CardTitle>
-          <CardDescription>
-            {total} {total === 1 ? 'change order' : 'change orders'} in the
-            system
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ChangeOrderTable
-            items={changeOrders}
-            onEdit={handleEditChangeOrder}
-            onDelete={handleDeleteChangeOrder}
-            serverSidePagination={dataGridProps.serverSidePagination}
-            totalRows={dataGridProps.totalRows}
-            onPageChange={dataGridProps.onPageChange}
-            isLoading={dataGridProps.isLoading}
-          />
-        </CardContent>
-      </Card>
+      <ChangeOrderTable
+        items={changeOrders}
+        onEdit={handleEditChangeOrder}
+        onDelete={handleDeleteChangeOrder}
+        grid={dataGridProps}
+      />
     </PageContainer>
   )
 }

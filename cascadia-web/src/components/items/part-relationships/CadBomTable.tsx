@@ -97,14 +97,14 @@ export function CadBomTable({ rows }: { rows: Array<CadBomRow> }) {
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 px-2 text-xs font-medium text-slate-500"
+              className="h-7 px-2 text-xs font-medium text-fg-muted"
             >
               <Columns3 className="mr-1 h-3.5 w-3.5" />
               Columns
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuLabel className="text-xs font-normal text-slate-500 dark:text-slate-400">
+            <DropdownMenuLabel className="text-xs font-normal text-fg-muted">
               Show columns
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
@@ -143,11 +143,11 @@ function renderCell(row: CadBomRow, column: CadBomColumn): ReactNode {
 
   if (column.kind === 'name') {
     return (
-      <span className="font-medium text-slate-900 dark:text-white">{text}</span>
+      <span className="font-medium text-fg">{text}</span>
     )
   }
   if (column.kind === 'type') {
-    if (missing) return <span className="text-xs text-slate-400">{text}</span>
+    if (missing) return <span className="text-xs text-fg-subtle">{text}</span>
     return (
       <Badge variant="outline" className="text-xs">
         {text}
@@ -155,11 +155,11 @@ function renderCell(row: CadBomRow, column: CadBomColumn): ReactNode {
     )
   }
   if (column.kind === 'qty') {
-    return <span className="text-xs text-slate-500">{text}</span>
+    return <span className="text-xs text-fg-muted">{text}</span>
   }
   return (
     <span
-      className="text-xs text-slate-600 dark:text-slate-400"
+      className="text-xs text-fg-secondary"
       title={missing ? undefined : text}
     >
       {text}

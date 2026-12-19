@@ -74,7 +74,7 @@ export function ApiKeyPolicyCard() {
           <CardTitle>Expiration policy</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground">Loading policy…</p>
+          <p className="text-sm text-fg-muted">Loading policy…</p>
         </CardContent>
       </Card>
     )
@@ -84,7 +84,7 @@ export function ApiKeyPolicyCard() {
     <Card>
       <CardHeader>
         <div className="flex items-center gap-2">
-          <Clock className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+          <Clock className="w-5 h-5 text-fg-secondary" />
           <CardTitle>Expiration policy</CardTitle>
         </div>
         <CardDescription>
@@ -109,7 +109,7 @@ export function ApiKeyPolicyCard() {
                 })
               }
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-fg-muted">
               Used when a key is created without an explicit expiry. Blank means
               no default.
             </p>
@@ -130,7 +130,7 @@ export function ApiKeyPolicyCard() {
                 })
               }
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-fg-muted">
               Requests beyond this are rejected, not silently clamped. Blank
               means no ceiling.
             </p>
@@ -147,20 +147,20 @@ export function ApiKeyPolicyCard() {
           />
           <div>
             <Label htmlFor="require-expiration">Require an expiry</Label>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-fg-muted">
               Reject key creation that would produce a key that never expires.
             </p>
           </div>
         </div>
 
         {status === 'error' && (
-          <div className="flex items-center gap-2 text-sm text-destructive">
+          <div className="flex items-center gap-2 text-sm text-danger-fg">
             <AlertCircle className="w-4 h-4" />
             {errorMessage}
           </div>
         )}
         {status === 'success' && (
-          <div className="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
+          <div className="flex items-center gap-2 text-sm text-success-fg">
             <CheckCircle className="w-4 h-4" />
             Policy saved.
           </div>

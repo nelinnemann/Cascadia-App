@@ -31,14 +31,14 @@ interface StatePropertiesPanelProps {
 }
 
 const colorOptions = [
-  { value: 'gray', label: 'Gray', class: 'bg-slate-400' },
-  { value: 'blue', label: 'Blue', class: 'bg-blue-400' },
-  { value: 'green', label: 'Green', class: 'bg-green-400' },
-  { value: 'yellow', label: 'Yellow', class: 'bg-yellow-400' },
-  { value: 'orange', label: 'Orange', class: 'bg-orange-400' },
-  { value: 'red', label: 'Red', class: 'bg-red-400' },
+  { value: 'gray', label: 'Gray', class: 'bg-surface-stronger' },
+  { value: 'blue', label: 'Blue', class: 'bg-accent-soft' },
+  { value: 'green', label: 'Green', class: 'bg-success-border' },
+  { value: 'yellow', label: 'Yellow', class: 'bg-warning-border' },
+  { value: 'orange', label: 'Orange', class: 'bg-warning-border' },
+  { value: 'red', label: 'Red', class: 'bg-danger-border' },
   { value: 'purple', label: 'Purple', class: 'bg-purple-400' },
-  { value: 'cyan', label: 'Cyan', class: 'bg-cyan-400' },
+  { value: 'cyan', label: 'Cyan', class: 'bg-accent-soft' },
 ]
 
 export function StatePropertiesPanel({
@@ -59,6 +59,7 @@ export function StatePropertiesPanel({
         <div className="flex items-center justify-between">
           <CardTitle className="text-base">State Properties</CardTitle>
           <Button
+            aria-label="Close"
             type="button"
             variant="ghost"
             size="icon"
@@ -79,7 +80,7 @@ export function StatePropertiesPanel({
             id="stateId"
             value={state.id}
             disabled
-            className="h-8 text-sm bg-slate-50 dark:bg-slate-900"
+            className="h-8 text-sm bg-surface-muted"
           />
         </div>
 
@@ -104,7 +105,7 @@ export function StatePropertiesPanel({
             value={state.color || 'gray'}
             onValueChange={(value) => handleChange({ color: value })}
           >
-            <SelectTrigger className="h-8 text-sm">
+            <SelectTrigger aria-label="Color" className="h-8 text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -132,7 +133,7 @@ export function StatePropertiesPanel({
                 })
               }
             >
-              <SelectTrigger className="h-8 text-sm">
+              <SelectTrigger aria-label="Phase" className="h-8 text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -161,7 +162,7 @@ export function StatePropertiesPanel({
             id="stateDescription"
             value={state.description || ''}
             onChange={(e) => handleChange({ description: e.target.value })}
-            className="w-full h-20 px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 resize-none"
+            className="w-full h-20 px-3 py-2 text-sm rounded-md border border-border-strong bg-surface resize-none"
             placeholder="What does this state represent?"
           />
         </div>
@@ -181,12 +182,10 @@ export function StatePropertiesPanel({
                     isFinal: e.target.checked ? false : state.isFinal,
                   })
                 }
-                className="rounded border-slate-300 dark:border-slate-600"
+                className="rounded border-border-strong"
               />
-              <span className="text-sm text-slate-700 dark:text-slate-300">
-                Initial State
-              </span>
-              <span className="text-xs text-slate-500">
+              <span className="text-sm text-fg-secondary">Initial State</span>
+              <span className="text-xs text-fg-muted">
                 (workflow starts here)
               </span>
             </label>
@@ -202,12 +201,10 @@ export function StatePropertiesPanel({
                     finalKind: e.target.checked ? state.finalKind : undefined,
                   })
                 }
-                className="rounded border-slate-300 dark:border-slate-600"
+                className="rounded border-border-strong"
               />
-              <span className="text-sm text-slate-700 dark:text-slate-300">
-                Final State
-              </span>
-              <span className="text-xs text-slate-500">
+              <span className="text-sm text-fg-secondary">Final State</span>
+              <span className="text-xs text-fg-muted">
                 (workflow ends here)
               </span>
             </label>
@@ -227,7 +224,7 @@ export function StatePropertiesPanel({
                 })
               }
             >
-              <SelectTrigger className="h-8 text-sm">
+              <SelectTrigger aria-label="On Completion" className="h-8 text-sm">
                 <SelectValue placeholder="Choose release or cancel…" />
               </SelectTrigger>
               <SelectContent>
@@ -240,7 +237,7 @@ export function StatePropertiesPanel({
               </SelectContent>
             </Select>
             {!state.finalKind && (
-              <p className="text-xs text-amber-600 dark:text-amber-500">
+              <p className="text-xs text-warning-fg">
                 Required for change-order workflows: choose what completing the
                 workflow here does.
               </p>

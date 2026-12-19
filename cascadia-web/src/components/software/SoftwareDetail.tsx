@@ -119,24 +119,20 @@ function ExternalRepositoryField({
 
   return (
     <div className={className}>
-      <dt className="text-sm font-medium text-slate-500 dark:text-slate-400">
-        Repository
-      </dt>
+      <dt className="text-sm font-medium text-fg-muted">Repository</dt>
       <dd className="mt-1 break-all text-sm">
         {isLink ? (
           <a
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-blue-600 hover:underline dark:text-blue-400"
+            className="inline-flex items-center gap-1 text-accent-fg hover:underline"
           >
             {url}
             <ExternalLink className="h-3.5 w-3.5 shrink-0" />
           </a>
         ) : (
-          <span className="text-slate-500 dark:text-slate-400">
-            No repository URL recorded
-          </span>
+          <span className="text-fg-muted">No repository URL recorded</span>
         )}
       </dd>
     </div>
@@ -150,7 +146,7 @@ function ExternalSourcePanel({ software }: { software: Software }) {
         <CardTitle>External source</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
-        <p className="text-sm text-slate-600 dark:text-slate-400">
+        <p className="text-sm text-fg-secondary">
           Development takes place outside Cascadia. This repository pin is
           maintained manually; Cascadia does not fetch, mirror, or synchronize
           the repository.
@@ -493,20 +489,20 @@ export function SoftwareDetail({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-4">
           <Link to="/software">
-            <Button variant="outline" size="icon">
+            <Button aria-label="Back" variant="outline" size="icon">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>
           <div>
             <div className="flex items-center gap-3">
-              <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
+              <h1 className="text-xl font-semibold text-fg">
                 {isCreateMode ? 'Create Software Item' : current.itemNumber}
               </h1>
               {!isCreateMode && isLoadingVersion && (
-                <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                <Loader2 className="h-5 w-5 animate-spin text-fg-subtle" />
               )}
             </div>
-            <p className="text-slate-600 dark:text-slate-400 mt-1">
+            <p className="text-fg-secondary mt-1">
               {isCreateMode
                 ? 'The configuration item behind a firmware or software BOM line'
                 : current.name || 'Unnamed'}
@@ -625,7 +621,7 @@ export function SoftwareDetail({
           {editLock.status?.isCheckedOut && (
             <Badge
               variant="outline"
-              className="text-sm text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-700"
+              className="text-sm text-warning-fg border-warning-border"
             >
               <Lock className="h-3 w-3 mr-1" />
               {editLock.heldByMe
@@ -763,7 +759,7 @@ export function SoftwareDetail({
                           isEditing
                           placeholder="Optional full 40- or 64-character SHA"
                         />
-                        <div className="md:col-span-2 text-sm text-slate-500 dark:text-slate-400">
+                        <div className="md:col-span-2 text-sm text-fg-muted">
                           The reference is stored manually. Cascadia does not
                           currently verify it against the repository or keep it
                           synchronized.
@@ -897,10 +893,10 @@ export function SoftwareDetail({
                             {Object.entries(current.attributes ?? {}).map(
                               ([key, value]) => (
                                 <div key={key} className="space-y-1">
-                                  <dt className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                                  <dt className="text-sm font-medium text-fg-muted">
                                     {key}
                                   </dt>
-                                  <dd className="text-sm text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md">
+                                  <dd className="text-sm text-fg bg-surface-muted px-3 py-1.5 rounded-md">
                                     {formatAttributeValue(value) || '-'}
                                   </dd>
                                 </div>
@@ -908,7 +904,7 @@ export function SoftwareDetail({
                             )}
                           </dl>
                         ) : (
-                          <p className="text-sm text-slate-500 dark:text-slate-400">
+                          <p className="text-sm text-fg-muted">
                             No custom attributes defined.
                           </p>
                         )}

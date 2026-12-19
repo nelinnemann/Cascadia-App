@@ -18,3 +18,6 @@ export type {
   SidebarProps,
   ThemeToggleProps,
 } from './types'
+export { PageHeader } from './PageHeader'
+export { DetailHeader } from './DetailHeader'
+export { MoreActionsItem, MoreActionsMenu } from './MoreActionsMenu'

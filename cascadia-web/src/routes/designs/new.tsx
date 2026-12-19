@@ -80,15 +80,13 @@ function NewDesignPage() {
       {/* Header */}
       <div className="flex items-center gap-4">
         <Link to="/designs">
-          <Button variant="outline" size="icon">
+          <Button aria-label="Back" variant="outline" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
         <div>
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            Create New Design
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-1">
+          <h1 className="text-xl font-semibold text-fg">Create New Design</h1>
+          <p className="text-sm text-fg-muted mt-0.5">
             Enter the details for the new design
           </p>
         </div>

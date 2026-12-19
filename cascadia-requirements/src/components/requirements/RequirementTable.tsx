@@ -6,6 +6,7 @@ import { useCallback } from 'react'
 import { Edit, Eye, MoreVertical, Trash2 } from 'lucide-react'
 import type { Requirement } from '@/items/types/requirement'
 import type { DataGridColumn, Row } from '@/components/ui'
+import type { ServerDataGridProps } from '@/hooks/useServerDataGrid'
 import { Badge, Button, DataGrid } from '@/components/ui'
 import {
   DropdownMenu,
@@ -25,11 +26,11 @@ interface RequirementTableProps {
   requirements: Array<Requirement>
   onEdit?: (requirement: Requirement) => void
   onDelete?: (requirement: Requirement) => void
-  // Server-side pagination
-  serverSidePagination?: boolean
-  totalRows?: number
-  onPageChange?: (page: number, pageSize: number) => void
-  isLoading?: boolean
+  /**
+   * The page's `useServerDataGrid().dataGridProps`: paging, sorting, filtering
+   * and search all run on the server and stay in the URL.
+   */
+  grid?: ServerDataGridProps
 }
 
 const priorityColors: Record<
@@ -53,10 +54,7 @@ export function RequirementTable({
   requirements,
   onEdit,
   onDelete,
-  serverSidePagination,
-  totalRows,
-  onPageChange,
-  isLoading,
+  grid,
 }: RequirementTableProps) {
   // State filter options and badges come from the Requirement lifecycle's
   // configuration, not from a list in code
@@ -79,7 +77,7 @@ export function RequirementTable({
           <Link
             to="/requirements/$id"
             params={{ id: row.original.id }}
-            className="font-medium text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-medium text-accent-fg hover:text-accent-fg hover:underline"
           >
             {row.original.itemNumber}
           </Link>
@@ -154,7 +152,7 @@ export function RequirementTable({
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon" variant="ghost" className="h-8 w-8">
+          <Button size="icon-sm" variant="ghost">
             <MoreVertical className="h-4 w-4" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -179,7 +177,7 @@ export function RequirementTable({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => onDelete(requirement)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -210,7 +208,7 @@ export function RequirementTable({
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => onDelete(requirement)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -229,6 +227,7 @@ export function RequirementTable({
 
   return (
     <DataGrid
+      layoutKey="requirements"
       data={requirements}
       columns={columns}
       getRowId={(row) => row.id ?? row.itemNumber ?? ''}
@@ -240,10 +239,7 @@ export function RequirementTable({
       emptyMessage="No requirements found"
       emptyDescription="Create your first requirement to get started"
       exportFilename="requirements"
-      serverSidePagination={serverSidePagination}
-      totalRows={totalRows}
-      onPageChange={onPageChange}
-      isLoading={isLoading}
+      {...grid}
     />
   )
 }

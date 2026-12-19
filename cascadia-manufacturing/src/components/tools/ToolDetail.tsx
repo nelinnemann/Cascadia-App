@@ -242,15 +242,15 @@ export function ToolDetail({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-center gap-4">
             <Link to="/tools">
-              <Button variant="outline" size="icon">
+              <Button aria-label="Back" variant="outline" size="icon">
                 <ArrowLeft className="h-4 w-4" />
               </Button>
             </Link>
             <div>
-              <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
+              <h1 className="text-xl font-semibold text-fg">
                 {isCreateMode ? 'Create New Tool' : currentTool.itemNumber}
               </h1>
-              <p className="text-slate-600 dark:text-slate-400 mt-1">
+              <p className="text-sm text-fg-muted mt-0.5">
                 {isCreateMode
                   ? 'Enter the details for the new tool'
                   : currentTool.name || 'Unnamed'}
@@ -369,7 +369,7 @@ export function ToolDetail({
                       />
                       {isEditing ? (
                         <div>
-                          <dt className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          <dt className="text-sm font-medium text-fg-muted mb-1">
                             Subtype
                           </dt>
                           <dd>
@@ -503,10 +503,10 @@ export function ToolDetail({
                               {Object.entries(currentTool.attributes ?? {}).map(
                                 ([key, value]) => (
                                   <div key={key} className="space-y-1">
-                                    <dt className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                                    <dt className="text-sm font-medium text-fg-muted">
                                       {key}
                                     </dt>
-                                    <dd className="text-sm text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-md">
+                                    <dd className="text-sm text-fg bg-surface-muted px-3 py-1.5 rounded-md">
                                       {formatAttributeValue(value) || '-'}
                                     </dd>
                                   </div>
@@ -514,7 +514,7 @@ export function ToolDetail({
                               )}
                             </dl>
                           ) : (
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                            <p className="text-sm text-fg-muted">
                               No custom attributes defined.
                             </p>
                           )}
@@ -571,7 +571,7 @@ export function ToolDetail({
             ) : (
               <Card>
                 <CardContent className="py-12 text-center">
-                  <p className="text-slate-500">
+                  <p className="text-fg-muted">
                     Save the tool first to view history
                   </p>
                 </CardContent>

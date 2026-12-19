@@ -103,10 +103,8 @@ function ProgramsListPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            Programs
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-2">
+          <h1 className="text-xl font-semibold text-fg">Programs</h1>
+          <p className="text-sm text-fg-muted mt-0.5">
             Manage your programs and their products
           </p>
         </div>
@@ -129,7 +127,7 @@ function ProgramsListPage() {
         <Card>
           <CardHeader className="pb-3">
             <CardDescription>Active</CardDescription>
-            <CardTitle className="text-3xl text-green-600 dark:text-green-400">
+            <CardTitle className="text-3xl text-success-fg">
               {counts?.active ?? 0}
             </CardTitle>
           </CardHeader>
@@ -137,7 +135,7 @@ function ProgramsListPage() {
         <Card>
           <CardHeader className="pb-3">
             <CardDescription>On Hold</CardDescription>
-            <CardTitle className="text-3xl text-yellow-600 dark:text-yellow-400">
+            <CardTitle className="text-3xl text-warning-fg">
               {counts?.onHold ?? 0}
             </CardTitle>
           </CardHeader>
@@ -145,7 +143,7 @@ function ProgramsListPage() {
         <Card>
           <CardHeader className="pb-3">
             <CardDescription>Completed</CardDescription>
-            <CardTitle className="text-3xl text-slate-600 dark:text-slate-400">
+            <CardTitle className="text-3xl text-fg-secondary">
               {counts?.completed ?? 0}
             </CardTitle>
           </CardHeader>

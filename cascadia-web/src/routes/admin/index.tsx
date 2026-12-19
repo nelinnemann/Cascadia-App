@@ -123,12 +123,10 @@ function AdminPage() {
     <PageContainer>
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Settings className="w-8 h-8 text-slate-700 dark:text-slate-300" />
+        <Settings className="w-5 h-5 text-fg-secondary" />
         <div>
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            Administration
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-2">
+          <h1 className="text-xl font-semibold text-fg">Administration</h1>
+          <p className="text-sm text-fg-muted mt-0.5">
             System configuration and settings
           </p>
         </div>
@@ -138,7 +136,7 @@ function AdminPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <FolderOpen className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+            <FolderOpen className="w-5 h-5 text-fg-secondary" />
             <CardTitle>Vault Configuration</CardTitle>
           </div>
           <CardDescription>
@@ -147,7 +145,7 @@ function AdminPage() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
+            <div className="flex items-center gap-2 text-fg-secondary">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading configuration...
             </div>
@@ -158,7 +156,7 @@ function AdminPage() {
                 <Label className="flex items-center gap-2">
                   Storage Type
                   {vaultConfig.sources.type === 'env' && (
-                    <Lock className="w-3.5 h-3.5 text-amber-500" />
+                    <Lock className="w-3.5 h-3.5 text-warning-fg" />
                   )}
                 </Label>
                 <div className="flex items-center gap-2">
@@ -174,15 +172,15 @@ function AdminPage() {
                     </Badge>
                   )}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-fg-muted">
                   {getSourceDescription(vaultConfig.sources.type, 'VAULT_TYPE')}
                 </p>
               </div>
 
               {/* S3 Configuration */}
               {vaultConfig.type === 's3' && (
-                <div className="space-y-4 border-l-2 border-slate-300 dark:border-slate-700 pl-4">
-                  <h4 className="text-sm font-medium text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                <div className="space-y-4 border-l-2 border-border-strong pl-4">
+                  <h4 className="text-sm font-medium text-fg-secondary flex items-center gap-2">
                     <Cloud className="w-4 h-4" />
                     S3 Configuration
                   </h4>
@@ -191,14 +189,14 @@ function AdminPage() {
                   <div className="space-y-1">
                     <Label className="text-sm flex items-center gap-2">
                       Bucket
-                      <Lock className="w-3 h-3 text-amber-500" />
+                      <Lock className="w-3 h-3 text-warning-fg" />
                     </Label>
                     <Input
                       value={vaultConfig.bucket || ''}
                       disabled
-                      className="bg-slate-50 dark:bg-slate-800"
+                      className="bg-surface-muted"
                     />
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-fg-muted">
                       {getSourceDescription('env', 'S3_BUCKET')}
                     </p>
                   </div>
@@ -208,15 +206,15 @@ function AdminPage() {
                     <Label className="text-sm flex items-center gap-2">
                       Region
                       {vaultConfig.envVars.S3_REGION && (
-                        <Lock className="w-3 h-3 text-amber-500" />
+                        <Lock className="w-3 h-3 text-warning-fg" />
                       )}
                     </Label>
                     <Input
                       value={vaultConfig.region || 'us-east-1'}
                       disabled
-                      className="bg-slate-50 dark:bg-slate-800"
+                      className="bg-surface-muted"
                     />
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-fg-muted">
                       {getSourceDescription(
                         vaultConfig.sources.region,
                         'S3_REGION',
@@ -229,14 +227,14 @@ function AdminPage() {
                     <div className="space-y-1">
                       <Label className="text-sm flex items-center gap-2">
                         Key Prefix
-                        <Lock className="w-3 h-3 text-amber-500" />
+                        <Lock className="w-3 h-3 text-warning-fg" />
                       </Label>
                       <Input
                         value={vaultConfig.keyPrefix}
                         disabled
-                        className="bg-slate-50 dark:bg-slate-800"
+                        className="bg-surface-muted"
                       />
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-fg-muted">
                         {getSourceDescription('env', 'S3_KEY_PREFIX')}
                       </p>
                     </div>
@@ -247,14 +245,14 @@ function AdminPage() {
                     <div className="space-y-1">
                       <Label className="text-sm flex items-center gap-2">
                         Custom Endpoint
-                        <Lock className="w-3 h-3 text-amber-500" />
+                        <Lock className="w-3 h-3 text-warning-fg" />
                       </Label>
                       <Input
                         value={vaultConfig.endpoint}
                         disabled
-                        className="bg-slate-50 dark:bg-slate-800"
+                        className="bg-surface-muted"
                       />
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-fg-muted">
                         {getSourceDescription('env', 'S3_ENDPOINT')}
                       </p>
                     </div>
@@ -270,7 +268,7 @@ function AdminPage() {
                       {vaultConfig.hasCredentials ? (
                         <Badge
                           variant="secondary"
-                          className="gap-1.5 text-green-700 dark:text-green-400"
+                          className="gap-1.5 text-success-fg"
                         >
                           <CheckCircle className="w-3 h-3" />
                           Configured (explicit keys)
@@ -288,8 +286,8 @@ function AdminPage() {
 
               {/* Local Storage Configuration */}
               {vaultConfig.type === 'local' && (
-                <div className="space-y-4 border-l-2 border-slate-300 dark:border-slate-700 pl-4">
-                  <h4 className="text-sm font-medium text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                <div className="space-y-4 border-l-2 border-border-strong pl-4">
+                  <h4 className="text-sm font-medium text-fg-secondary flex items-center gap-2">
                     <HardDrive className="w-4 h-4" />
                     Local Storage
                   </h4>
@@ -301,7 +299,7 @@ function AdminPage() {
                     >
                       Vault Location
                       {isVaultRootLocked && (
-                        <Lock className="w-3 h-3 text-amber-500" />
+                        <Lock className="w-3 h-3 text-warning-fg" />
                       )}
                     </Label>
                     <div className="flex gap-2">
@@ -314,7 +312,7 @@ function AdminPage() {
                         disabled={isVaultRootLocked}
                         className={
                           isVaultRootLocked
-                            ? 'flex-1 bg-slate-50 dark:bg-slate-800'
+                            ? 'flex-1 bg-surface-muted'
                             : 'flex-1'
                         }
                       />
@@ -327,14 +325,14 @@ function AdminPage() {
                         <FolderOpen className="w-4 h-4" />
                       </Button>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-fg-muted">
                       {getSourceDescription(
                         vaultConfig.sources.rootPath,
                         'VAULT_ROOT',
                       )}
                     </p>
                     {!isVaultRootLocked && (
-                      <p className="text-sm text-slate-600 dark:text-slate-400">
+                      <p className="text-sm text-fg-secondary">
                         Specify the directory path where vault files will be
                         stored. This location should be accessible by the
                         application and have adequate storage space.
@@ -359,13 +357,13 @@ function AdminPage() {
                         {saving ? 'Saving...' : 'Save Configuration'}
                       </Button>
                       {saveStatus === 'success' && (
-                        <span className="flex items-center gap-1 text-sm text-green-600 dark:text-green-400">
+                        <span className="flex items-center gap-1 text-sm text-success-fg">
                           <CheckCircle className="w-4 h-4" />
                           Settings saved!
                         </span>
                       )}
                       {saveStatus === 'error' && (
-                        <span className="flex items-center gap-1 text-sm text-red-600 dark:text-red-400">
+                        <span className="flex items-center gap-1 text-sm text-danger-fg">
                           <AlertCircle className="w-4 h-4" />
                           {errorMessage || 'Failed to save'}
                         </span>
@@ -376,7 +374,7 @@ function AdminPage() {
               )}
             </div>
           ) : (
-            <div className="text-slate-600 dark:text-slate-400">
+            <div className="text-fg-secondary">
               Failed to load vault configuration.
             </div>
           )}
@@ -387,7 +385,7 @@ function AdminPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Package className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+            <Package className="w-5 h-5 text-fg-secondary" />
             <CardTitle>Item Type Configuration</CardTitle>
           </div>
           <CardDescription>
@@ -396,7 +394,7 @@ function AdminPage() {
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-fg-secondary">
               Manage runtime configurations for Part, Document, Change Order,
               and other item types. Override code defaults without redeploying
               the application.
@@ -415,7 +413,7 @@ function AdminPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+            <Users className="w-5 h-5 text-fg-secondary" />
             <CardTitle>User Management</CardTitle>
           </div>
           <CardDescription>
@@ -424,7 +422,7 @@ function AdminPage() {
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-fg-secondary">
               View all users, reset locked accounts, and manage passwords.
               Requires the users:manage permission.
             </p>
@@ -442,7 +440,7 @@ function AdminPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+            <KeyRound className="w-5 h-5 text-fg-secondary" />
             <CardTitle>API Keys</CardTitle>
           </div>
           <CardDescription>
@@ -451,7 +449,7 @@ function AdminPage() {
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-fg-secondary">
               Review every key on the instance, revoke compromised ones, and set
               the expiration policy applied at issuance. Keys can be scoped to a
               subset of permissions and roles.
@@ -470,7 +468,7 @@ function AdminPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Package className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+            <Package className="w-5 h-5 text-fg-secondary" />
             <CardTitle>Component Catalog</CardTitle>
           </div>
           <CardDescription>
@@ -480,7 +478,7 @@ function AdminPage() {
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-fg-secondary">
               Manage the component catalog used by the design engine during BOM
               drafting. Browse, add, and import components with specs, pricing,
               and sourcing info.
@@ -499,7 +497,7 @@ function AdminPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <PlayCircle className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+            <PlayCircle className="w-5 h-5 text-fg-secondary" />
             <CardTitle>First-time setup wizard</CardTitle>
           </div>
           <CardDescription>
@@ -509,7 +507,7 @@ function AdminPage() {
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+            <p className="text-sm text-fg-secondary">
               The wizard auto-launches the first time an administrator signs in
               after a fresh database. You can re-enter it anytime from here.
             </p>
@@ -535,10 +533,8 @@ function AdminPage() {
         <CardContent>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Version
-              </p>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
+              <p className="text-sm font-medium text-fg-secondary">Version</p>
+              <p className="text-sm text-fg-secondary">
                 Also reported by <code>GET /api/v1/health</code>
               </p>
             </div>

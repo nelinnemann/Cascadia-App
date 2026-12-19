@@ -64,19 +64,19 @@ export function CADSelectionCaption({
   if (!node.part && node.resolution === 'unmatched') return null
 
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[min(32rem,calc(100%-2rem))] bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm px-3 py-2 rounded-lg shadow-lg">
+    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[min(32rem,calc(100%-2rem))] bg-surface/90 backdrop-blur-sm px-3 py-2 rounded-lg shadow-lg">
       {isBomRowPart(node.part) ? (
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+          <span className="text-xs font-semibold text-fg truncate">
             {bomRowLabel(node.part)}
           </span>
           {node.part.quantity !== undefined && node.part.quantity !== '' && (
-            <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+            <span className="text-[11px] tabular-nums text-fg-muted shrink-0">
               x{node.part.quantity}
             </span>
           )}
           <span
-            className="inline-flex shrink-0 items-center rounded bg-cyan-500/15 px-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
+            className="inline-flex shrink-0 items-center rounded bg-accent-soft px-1 text-[10px] font-medium text-accent-fg"
             title={`Drawing BOM row ${node.part.number} — no PDM item`}
           >
             BOM
@@ -84,24 +84,24 @@ export function CADSelectionCaption({
         </div>
       ) : node.part ? (
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-semibold text-slate-900 dark:text-white shrink-0">
+          <span className="text-xs font-semibold text-fg shrink-0">
             {node.part.itemNumber}
           </span>
-          <span className="text-xs text-slate-600 dark:text-slate-400 truncate">
+          <span className="text-xs text-fg-secondary truncate">
             {node.part.name ?? node.name}
           </span>
-          <span className="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">
+          <span className="text-[11px] text-fg-subtle shrink-0">
             Rev {node.part.revision}
           </span>
           <StateBadge itemType={node.part.itemType} state={node.part.state} />
         </div>
       ) : (
         <div className="flex items-center gap-2 min-w-0">
-          <HelpCircle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-          <span className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+          <HelpCircle className="h-3.5 w-3.5 text-warning-fg shrink-0" />
+          <span className="text-xs font-medium text-fg-secondary truncate">
             {node.name}
           </span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+          <span className="text-[11px] text-fg-muted shrink-0">
             {node.resolution === 'excluded'
               ? 'not a BOM part'
               : 'no matching part'}
@@ -152,16 +152,16 @@ function CADSelectionGroupCaption({
 
   return (
     <div
-      className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[min(32rem,calc(100%-2rem))] bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm px-3 py-2 rounded-lg shadow-lg"
+      className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[min(32rem,calc(100%-2rem))] bg-surface/90 backdrop-blur-sm px-3 py-2 rounded-lg shadow-lg"
       data-testid="cad-selection-group-caption"
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+        <span className="text-xs font-semibold text-fg truncate">
           {title}
         </span>
         {badge !== null && (
           <span
-            className="inline-flex shrink-0 items-center rounded bg-cyan-500/15 px-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
+            className="inline-flex shrink-0 items-center rounded bg-accent-soft px-1 text-[10px] font-medium text-accent-fg"
             title={
               badge === 'BOM'
                 ? 'Parts from the drawing BOM snapshot - no PDM item'
@@ -171,7 +171,7 @@ function CADSelectionGroupCaption({
             {badge}
           </span>
         )}
-        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+        <span className="text-[11px] text-fg-muted truncate">
           {detail}
         </span>
         <button
@@ -179,7 +179,7 @@ function CADSelectionGroupCaption({
           onClick={() => selection.select(null)}
           aria-label="Clear selection"
           title="Clear selection"
-          className="ml-1 shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          className="ml-1 shrink-0 rounded p-1 text-fg-subtle hover:bg-surface-muted hover:text-fg"
           data-testid="cad-selection-group-clear"
         >
           <X className="h-3 w-3" />

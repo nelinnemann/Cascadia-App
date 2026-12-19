@@ -89,6 +89,8 @@ function ToolbarButton({
 }) {
   const button = (
     <Button
+      aria-label={tooltip}
+      aria-pressed={active}
       variant={active ? 'default' : 'ghost'}
       size="icon"
       className="h-7 w-7"
@@ -121,7 +123,7 @@ function ToolbarButton({
 }
 
 function ToolbarDivider() {
-  return <div className="w-px h-5 bg-slate-300 dark:bg-slate-600 mx-1" />
+  return <div className="w-px h-5 bg-surface-stronger mx-1" />
 }
 
 export function CADViewerToolbar({
@@ -151,7 +153,7 @@ export function CADViewerToolbar({
   return (
     <TooltipProvider delayDuration={300}>
       <div
-        className="absolute top-3 left-3 z-20 flex items-center gap-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm rounded-lg shadow-lg px-2 py-1.5 border border-slate-200 dark:border-slate-700"
+        className="absolute top-3 left-3 z-20 flex items-center gap-1 bg-surface/90 backdrop-blur-sm rounded-lg shadow-lg px-2 py-1.5 border border-border"
         data-testid="cad-viewer-toolbar"
       >
         {/* View Group */}
@@ -201,7 +203,12 @@ export function CADViewerToolbar({
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7">
+                <Button
+                  aria-label="Background"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7"
+                >
                   <Sun className="h-3.5 w-3.5" />
                 </Button>
               </DropdownMenuTrigger>
@@ -237,7 +244,12 @@ export function CADViewerToolbar({
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7">
+                <Button
+                  aria-label="Material"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7"
+                >
                   <Paintbrush className="h-3.5 w-3.5" />
                 </Button>
               </DropdownMenuTrigger>
@@ -261,9 +273,12 @@ export function CADViewerToolbar({
                 <DropdownMenuRadioItem key={key} value={key}>
                   <span
                     className={cn(
-                      'inline-block w-3 h-3 rounded-full mr-2 border border-slate-300 dark:border-slate-600',
+                      'inline-block w-3 h-3 rounded-full mr-2 border border-border-strong',
                       key === 'default' &&
                         hasEmbeddedColors &&
+                        // The red-green-blue swatch stands for per-part colours;
+                        // it is a picture of colour, not a themed surface.
+                        // eslint-disable-next-line local/no-raw-palette-class -- see above
                         'bg-gradient-to-br from-red-400 via-green-400 to-blue-400',
                     )}
                     style={{
@@ -290,6 +305,7 @@ export function CADViewerToolbar({
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
                 <Button
+                  aria-label="Render mode"
                   variant={renderMode === 'shaded' ? 'ghost' : 'default'}
                   size="icon"
                   className="h-7 w-7"
@@ -366,7 +382,7 @@ export function CADViewerToolbar({
         {polygonCount != null && (
           <>
             <ToolbarDivider />
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums px-1">
+            <span className="text-[10px] text-fg-muted tabular-nums px-1">
               {polygonCount >= 1000
                 ? `${(polygonCount / 1000).toFixed(1)}k`
                 : polygonCount}{' '}

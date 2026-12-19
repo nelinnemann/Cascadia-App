@@ -40,18 +40,16 @@ function MyApiKeysPage() {
       <div>
         <Link
           to="/profile"
-          className="inline-flex items-center gap-1 text-sm text-slate-600 dark:text-slate-400 hover:underline"
+          className="inline-flex items-center gap-1 text-sm text-fg-secondary hover:underline"
         >
           <ArrowLeft className="w-4 h-4" />
           Back to profile
         </Link>
         <div className="flex items-center gap-3 mt-3">
-          <KeyRound className="w-8 h-8 text-slate-700 dark:text-slate-300" />
+          <KeyRound className="w-5 h-5 text-fg-secondary" />
           <div>
-            <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-              API Keys
-            </h1>
-            <p className="text-slate-600 dark:text-slate-400 mt-2">
+            <h1 className="text-xl font-semibold text-fg">API Keys</h1>
+            <p className="text-sm text-fg-muted mt-0.5">
               Credentials for headless clients that act as you — CI jobs, CAD
               connectors, and MCP.
             </p>
@@ -72,11 +70,9 @@ function MyApiKeysPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {isPending && (
-            <p className="text-sm text-muted-foreground">Loading keys…</p>
-          )}
+          {isPending && <p className="text-sm text-fg-muted">Loading keys…</p>}
           {error && (
-            <div className="bg-destructive/10 border border-destructive/20 text-destructive px-4 py-3 rounded">
+            <div className="bg-danger-soft border border-danger-border text-danger-fg px-4 py-3 rounded">
               {error.message}
             </div>
           )}
@@ -99,11 +95,11 @@ function MyApiKeysPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <pre className="p-3 bg-slate-100 dark:bg-slate-800 rounded text-xs overflow-x-auto">
+          <pre className="p-3 bg-surface-muted rounded text-xs overflow-x-auto">
             {`curl -H "Authorization: Bearer csc_..." \\
   ${typeof window === 'undefined' ? '' : window.location.origin}/api/v1/parts`}
           </pre>
-          <p className="text-xs text-muted-foreground mt-3">
+          <p className="text-xs text-fg-muted mt-3">
             The same key authenticates the MCP endpoint at{' '}
             <code>/api/v1/mcp</code>, which accepts keys only — never browser
             sessions.

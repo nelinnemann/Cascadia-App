@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Cascadia PLM LLC
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { flushSync } from 'react-dom'
 import {
   flexRender,
   getCoreRowModel,
@@ -51,6 +59,18 @@ import {
   ContextMenuTrigger,
 } from './ContextMenu'
 import { ColumnFilterPopover } from './ColumnFilter'
+import {
+  ColumnChooser,
+  ColumnResizeHandle,
+  MAX_COLUMN_WIDTH,
+  MIN_COLUMN_WIDTH,
+  clampWidth,
+  fitColumnWidth,
+  measureColumnWidths,
+  moveColumn,
+  orderedColumnIds,
+  useGridLayout,
+} from './DataGridLayout'
 import type {
   FilterType,
   MultiSelectFilterValue,
@@ -165,6 +185,18 @@ export interface DataGridProps<T> {
   enableExport?: boolean
   exportFilename?: string
 
+  /**
+   * Column resize and the column chooser. Drag a header's right edge to
+   * resize, double-click it to fit the content. On when a `layoutKey` is
+   * given; a small grid inside a panel does without.
+   */
+  enableColumnLayout?: boolean
+  /**
+   * Names this grid's column layout, so widths and hidden columns are kept in
+   * the browser between visits. One key per list: `parts`, `documents`, …
+   */
+  layoutKey?: string
+
   // Default/initial values (for uncontrolled mode)
   defaultSorting?: SortingState
   defaultColumnFilters?: ColumnFiltersState
@@ -252,7 +284,7 @@ function EditableCell<T>({
     <div
       className={cn(
         enableEditing &&
-          'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 -m-2 p-2 rounded',
+          'cursor-pointer hover:bg-surface-muted -m-2 p-2 rounded',
       )}
       onDoubleClick={() => enableEditing && setIsEditing(true)}
     >
@@ -357,12 +389,14 @@ export function DataGrid<T>({
   // Export
   enableExport = true,
   exportFilename = 'export',
+  layoutKey,
+  enableColumnLayout = layoutKey !== undefined,
   // Defaults
   defaultSorting = [],
   defaultColumnFilters = [],
   defaultGlobalFilter = '',
-  defaultPageSize = 10,
-  pageSizeOptions = [10, 20, 50, 100],
+  defaultPageSize = 50,
+  pageSizeOptions = [10, 25, 50, 100],
 }: DataGridProps<T>) {
   // Internal state (for uncontrolled mode) - initialized with defaults
   const [internalSorting, setInternalSorting] =
@@ -378,6 +412,75 @@ export function DataGrid<T>({
     },
   )
   const [expanded, setExpanded] = useState<ExpandedState>({})
+
+  // Column widths and visibility, kept per list when a layoutKey is given
+  const layout = useGridLayout(layoutKey)
+  const tableRef = useRef<HTMLTableElement>(null)
+  // Until a column is resized the browser lays the table out. From the first
+  // resize every column has a stated width and the table is as wide as their
+  // sum, so dragging one edge moves that edge only.
+  const isSized = Object.keys(layout.sizing).length > 0
+  // A sized table narrower than its box gets one empty column to take up the
+  // slack, so the stated widths hold and the row actions stay at the right
+  // edge. It sits before the actions column, or last when there is none.
+  // Data columns in display order. The expand column stays first and the
+  // row actions last, whatever the saved order says.
+  const dataColumnOrder = useMemo(
+    () =>
+      orderedColumnIds(
+        columns.filter((col) => col.header !== '').map((col) => col.id),
+        layout.order,
+      ),
+    [columns, layout.order],
+  )
+  const columnOrder = useMemo(() => {
+    const movable = new Set(dataColumnOrder)
+    // A column with no header (a thumbnail) is not movable: it keeps its
+    // declared place among the others.
+    const result: Array<string> = []
+    let next = 0
+    for (const col of columns) {
+      result.push(
+        movable.has(col.id) ? (dataColumnOrder[next++] ?? col.id) : col.id,
+      )
+    }
+    return [...(enableHierarchy ? ['_expand'] : []), ...result, '_actions']
+  }, [columns, dataColumnOrder, enableHierarchy])
+
+  // The column being dragged by its header, and where it would land.
+  const [dragged, setDragged] = useState<string | null>(null)
+  const [dropAt, setDropAt] = useState<{
+    id: string
+    side: 'before' | 'after'
+  } | null>(null)
+
+  const dropColumn = useCallback(
+    (target: string, side: 'before' | 'after') => {
+      if (!dragged || dragged === target) return
+      const without = dataColumnOrder.filter((id) => id !== dragged)
+      const index = without.indexOf(target) + (side === 'after' ? 1 : 0)
+      layout.setOrder(moveColumn(dataColumnOrder, dragged, index))
+    },
+    [dragged, dataColumnOrder, layout],
+  )
+
+  const stepColumn = useCallback(
+    (id: string, step: -1 | 1) => {
+      // Step past hidden columns, so each press visibly moves the column.
+      const visible = dataColumnOrder.filter(
+        (other) => layout.visibility[other] !== false || other === id,
+      )
+      const neighbour = visible[visible.indexOf(id) + step]
+      if (neighbour === undefined) return
+      const without = dataColumnOrder.filter((other) => other !== id)
+      const index = without.indexOf(neighbour) + (step === 1 ? 1 : 0)
+      layout.setOrder(moveColumn(dataColumnOrder, id, index))
+    },
+    [dataColumnOrder, layout],
+  )
+
+  const fillerBefore =
+    enableRowActions && renderRowActions ? '_actions' : undefined
 
   // Track which filter popovers are open (persists across re-renders)
   const [openFilters, setOpenFilters] = useState<Record<string, boolean>>({})
@@ -527,12 +630,15 @@ export function DataGrid<T>({
         id: '_expand',
         header: '',
         size: 28,
+        enableResizing: false,
+        enableHiding: false,
+        minSize: 0,
         cell: ({ row }) => {
           if (!row.getCanExpand()) return null
           return (
             <button
               onClick={() => row.toggleExpanded()}
-              className="p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded"
+              className="p-0.5 hover:bg-surface-muted rounded"
               aria-label={row.getIsExpanded() ? 'Collapse row' : 'Expand row'}
               aria-expanded={row.getIsExpanded()}
             >
@@ -575,6 +681,21 @@ export function DataGrid<T>({
                   canSort &&
                   column.toggleSorting(column.getIsSorted() === 'asc')
                 }
+                // Drag the label to move the column (see the header row).
+                {...(enableColumnLayout &&
+                  col.header !== '' && {
+                    draggable: true,
+                    title: 'Drag to move this column',
+                    onDragStart: (event: React.DragEvent) => {
+                      event.dataTransfer.effectAllowed = 'move'
+                      event.dataTransfer.setData('text/plain', col.header)
+                      setDragged(col.id)
+                    },
+                    onDragEnd: () => {
+                      setDragged(null)
+                      setDropAt(null)
+                    },
+                  })}
               >
                 {col.header}
               </span>
@@ -582,7 +703,7 @@ export function DataGrid<T>({
               {/* Sort button */}
               {canSort && (
                 <button
-                  className="p-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="p-0.5 rounded hover:bg-surface-muted"
                   onClick={() =>
                     column.toggleSorting(column.getIsSorted() === 'asc')
                   }
@@ -625,14 +746,15 @@ export function DataGrid<T>({
           : ({ getValue }) => {
               const value = getValue()
               if (value === null || value === undefined)
-                return <span className="text-slate-400">-</span>
-              return (
-                <span className="text-slate-700 dark:text-slate-300">
-                  {String(value)}
-                </span>
-              )
+                return <span className="text-fg-subtle">-</span>
+              return <span className="text-fg-secondary">{String(value)}</span>
             },
         enableSorting: col.enableSorting !== false && enableSorting,
+        // A column with no header (a thumbnail) has nothing to name it by in
+        // the chooser and nothing to gain from a different width.
+        enableResizing: col.header !== '',
+        ...(col.header === '' && { minSize: 0 }),
+        enableHiding: col.header !== '',
         filterFn,
         meta: col.meta,
       })
@@ -645,6 +767,9 @@ export function DataGrid<T>({
         header: 'Actions',
         cell: ({ row }) => renderRowActions(row),
         enableSorting: false,
+        enableResizing: false,
+        enableHiding: false,
+        minSize: 0,
         meta: { align: 'right' as const },
       })
     }
@@ -660,6 +785,7 @@ export function DataGrid<T>({
     getColumnFilterValue,
     updateColumnFilter,
     openFilters,
+    enableColumnLayout,
     setFilterOpen,
   ])
 
@@ -679,7 +805,16 @@ export function DataGrid<T>({
       globalFilter,
       pagination,
       expanded,
+      columnSizing: layout.sizing,
+      columnVisibility: layout.visibility,
+      columnOrder,
     },
+    enableColumnResizing: enableColumnLayout,
+    enableHiding: enableColumnLayout,
+    columnResizeMode: 'onChange',
+    defaultColumn: { minSize: MIN_COLUMN_WIDTH, maxSize: MAX_COLUMN_WIDTH },
+    onColumnSizingChange: layout.setSizing,
+    onColumnVisibilityChange: layout.setVisibility,
     getRowId,
     onSortingChange: (updater) => {
       const newValue =
@@ -737,6 +872,37 @@ export function DataGrid<T>({
     manualSorting: serverSideOperations,
     manualFiltering: serverSideOperations,
   })
+
+  // Give every column its current width before the first resize. Committed
+  // synchronously: the drag that follows reads its starting width from the
+  // table state, not from the screen.
+  const pinColumnWidths = useCallback(() => {
+    const element = tableRef.current
+    if (isSized || !element) return
+    flushSync(() => layout.setSizing(measureColumnWidths(element)))
+  }, [isSized, layout])
+
+  const fitColumn = useCallback(
+    (columnId: string) => {
+      const element = tableRef.current
+      if (!element) return
+      pinColumnWidths()
+      const width = fitColumnWidth(element, columnId)
+      layout.setSizing((previous) => ({ ...previous, [columnId]: width }))
+    },
+    [layout, pinColumnWidths],
+  )
+
+  const nudgeColumn = useCallback(
+    (columnId: string, delta: number) => {
+      pinColumnWidths()
+      layout.setSizing((previous) => ({
+        ...previous,
+        [columnId]: clampWidth((previous[columnId] ?? 0) + delta),
+      }))
+    },
+    [layout, pinColumnWidths],
+  )
 
   // Clear all filters
   const clearAllFilters = useCallback(() => {
@@ -815,7 +981,7 @@ export function DataGrid<T>({
           {enableGlobalFilter && (
             <div className="relative w-48">
               <Search
-                className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400"
+                className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-fg-subtle"
                 aria-hidden="true"
               />
               <Input
@@ -828,7 +994,7 @@ export function DataGrid<T>({
               {localSearchValue && (
                 <button
                   onClick={handleClearSearch}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-400"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-fg-subtle hover:text-fg-secondary"
                   aria-label="Clear search"
                 >
                   <X className="h-3 w-3" />
@@ -843,7 +1009,7 @@ export function DataGrid<T>({
               variant="ghost"
               size="sm"
               onClick={clearAllFilters}
-              className="h-7 px-2 text-xs text-slate-500"
+              className="h-7 px-2 text-xs text-fg-muted"
             >
               <X className="h-3 w-3 mr-1" />
               Clear
@@ -853,13 +1019,29 @@ export function DataGrid<T>({
           {/* Spacer to push export button to the right */}
           <div className="flex-1" />
 
+          {enableColumnLayout && (
+            <ColumnChooser
+              columns={dataColumnOrder.map((id) => ({
+                id,
+                label: columns.find((c) => c.id === id)?.header ?? id,
+                visible: table.getColumn(id)?.getIsVisible() ?? true,
+              }))}
+              onToggle={(id, visible) =>
+                table.getColumn(id)?.toggleVisibility(visible)
+              }
+              onMove={stepColumn}
+              onReset={layout.reset}
+              canReset={layout.isCustomized}
+            />
+          )}
+
           {/* Export button */}
           {enableExport && (
             <Button
               variant="outline"
               size="sm"
               onClick={exportToCsv}
-              className="h-7 px-2 text-xs text-slate-600 dark:text-slate-400"
+              className="h-7 px-2 text-xs text-fg-secondary"
             >
               <Download className="h-3 w-3 mr-1" />
               Export
@@ -869,31 +1051,104 @@ export function DataGrid<T>({
       )}
 
       {/* Table */}
-      <div className="rounded-md border border-slate-300 dark:border-slate-700">
-        <Table>
+      <div className="overflow-hidden rounded-md border border-border-strong bg-surface">
+        <Table
+          ref={tableRef}
+          style={
+            isSized
+              ? {
+                  tableLayout: 'fixed',
+                  width: table.getTotalSize(),
+                  minWidth: '100%',
+                }
+              : undefined
+          }
+        >
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
                   const meta = header.column.columnDef.meta
+                  const columnId = header.column.id
+                  const canMove =
+                    enableColumnLayout && dataColumnOrder.includes(columnId)
+                  const dropSide =
+                    dropAt?.id === columnId ? dropAt.side : undefined
                   return (
-                    <TableHead
-                      key={header.id}
-                      className={cn(
-                        meta?.align === 'right' && 'text-right',
-                        meta?.align === 'center' && 'text-center',
+                    <Fragment key={header.id}>
+                      {isSized && header.id === fillerBefore && (
+                        <TableHead aria-hidden className="p-0" />
                       )}
-                      style={{ width: meta?.width }}
-                    >
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
-                    </TableHead>
+                      <TableHead
+                        data-col={header.column.id}
+                        {...(canMove &&
+                          dragged && {
+                            onDragOver: (event: React.DragEvent) => {
+                              event.preventDefault()
+                              event.dataTransfer.dropEffect = 'move'
+                              const box =
+                                event.currentTarget.getBoundingClientRect()
+                              const side =
+                                event.clientX < box.left + box.width / 2
+                                  ? 'before'
+                                  : 'after'
+                              if (
+                                dropAt?.id !== columnId ||
+                                dropAt.side !== side
+                              )
+                                setDropAt({ id: columnId, side })
+                            },
+                            onDrop: (event: React.DragEvent) => {
+                              event.preventDefault()
+                              if (dropSide) dropColumn(columnId, dropSide)
+                              setDragged(null)
+                              setDropAt(null)
+                            },
+                          })}
+                        className={cn(
+                          'relative',
+                          dragged === columnId && 'opacity-50',
+                          // A bar on the side the column would land
+                          dropSide &&
+                            dragged !== columnId &&
+                            (dropSide === 'before'
+                              ? 'shadow-[inset_2px_0_0_var(--color-accent)]'
+                              : 'shadow-[inset_-2px_0_0_var(--color-accent)]'),
+                          isSized && 'overflow-hidden whitespace-nowrap',
+                          meta?.align === 'right' && 'text-right',
+                          meta?.align === 'center' && 'text-center',
+                        )}
+                        style={{
+                          width: isSized ? header.getSize() : meta?.width,
+                        }}
+                      >
+                        {header.isPlaceholder
+                          ? null
+                          : flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )}
+                        {header.column.getCanResize() && (
+                          <ColumnResizeHandle
+                            header={header}
+                            label={
+                              columns.find((c) => c.id === header.column.id)
+                                ?.header ?? header.column.id
+                            }
+                            onResizeStart={pinColumnWidths}
+                            onFit={() => fitColumn(header.column.id)}
+                            onNudge={(delta) =>
+                              nudgeColumn(header.column.id, delta)
+                            }
+                          />
+                        )}
+                      </TableHead>
+                    </Fragment>
                   )
                 })}
+                {isSized && !fillerBefore && (
+                  <TableHead aria-hidden className="p-0" />
+                )}
               </TableRow>
             ))}
           </TableHeader>
@@ -901,12 +1156,14 @@ export function DataGrid<T>({
             {table.getRowModel().rows.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={tableColumns.length}
+                  colSpan={
+                    table.getVisibleLeafColumns().length + (isSized ? 1 : 0)
+                  }
                   className="h-12 text-center"
                 >
-                  <div className="flex flex-col items-center justify-center text-slate-500">
+                  <div className="flex flex-col items-center justify-center text-fg-muted">
                     <p className="text-xs font-medium">{emptyMessage}</p>
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-[11px] text-fg-subtle">
                       {emptyDescription}
                     </p>
                   </div>
@@ -930,28 +1187,40 @@ export function DataGrid<T>({
                       const enableEditing = column?.enableEditing && onCellEdit
 
                       return (
-                        <TableCell
-                          key={cell.id}
-                          className={cn(
-                            meta?.align === 'right' && 'text-right',
-                            meta?.align === 'center' && 'text-center',
+                        <Fragment key={cell.id}>
+                          {isSized && cell.column.id === fillerBefore && (
+                            <TableCell aria-hidden className="p-0" />
                           )}
-                          style={{
-                            paddingLeft:
-                              enableHierarchy && index === 1
-                                ? `${depth * 16 + 8}px`
-                                : undefined,
-                          }}
-                        >
-                          <EditableCell
-                            cell={cell}
-                            row={row}
-                            onCellEdit={onCellEdit}
-                            enableEditing={!!enableEditing}
-                          />
-                        </TableCell>
+                          <TableCell
+                            data-col={cell.column.id}
+                            className={cn(
+                              // One line per row: long values end in an
+                              // ellipsis instead of doubling the row height.
+                              'truncate',
+                              !isSized && 'max-w-[32rem]',
+                              meta?.align === 'right' && 'text-right',
+                              meta?.align === 'center' && 'text-center',
+                            )}
+                            style={{
+                              paddingLeft:
+                                enableHierarchy && index === 1
+                                  ? `${depth * 16 + 8}px`
+                                  : undefined,
+                            }}
+                          >
+                            <EditableCell
+                              cell={cell}
+                              row={row}
+                              onCellEdit={onCellEdit}
+                              enableEditing={!!enableEditing}
+                            />
+                          </TableCell>
+                        </Fragment>
                       )
                     })}
+                    {isSized && !fillerBefore && (
+                      <TableCell aria-hidden className="p-0" />
+                    )}
                   </TableRow>
                 )
 
@@ -988,10 +1257,10 @@ export function DataGrid<T>({
 
       {/* Pagination */}
       {enablePagination && (
-        <div className="flex items-center justify-between text-[11px] text-slate-500">
-          <div className="flex items-center gap-1">
+        <div className="flex items-center justify-between text-[11px] text-fg-muted">
+          <div className="flex items-center gap-1 whitespace-nowrap">
             {isLoading ? (
-              <span className="text-slate-400">Loading...</span>
+              <span className="text-fg-subtle">Loading...</span>
             ) : (
               <span>
                 {(serverSidePagination && totalRows !== undefined
@@ -1001,7 +1270,7 @@ export function DataGrid<T>({
                   : table.getState().pagination.pageIndex *
                       table.getState().pagination.pageSize +
                     1}
-                -
+                –
                 {Math.min(
                   (table.getState().pagination.pageIndex + 1) *
                     table.getState().pagination.pageSize,
@@ -1031,11 +1300,21 @@ export function DataGrid<T>({
               }}
               disabled={isLoading}
             >
-              <SelectTrigger className="w-14 h-6 text-[11px] px-1.5">
+              <SelectTrigger
+                aria-label="Rows per page"
+                className="w-16 h-6! px-1.5! text-[11px]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {pageSizeOptions.map((size) => (
+                {/* A caller's page size that is not among the options still
+                    has to show as the current value. */}
+                {(pageSizeOptions.includes(pagination.pageSize)
+                  ? pageSizeOptions
+                  : [...pageSizeOptions, pagination.pageSize].sort(
+                      (a, b) => a - b,
+                    )
+                ).map((size) => (
                   <SelectItem key={size} value={String(size)}>
                     {size}
                   </SelectItem>
@@ -1047,7 +1326,7 @@ export function DataGrid<T>({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none"
+              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-border-strong text-fg-secondary hover:bg-surface-muted disabled:opacity-40 disabled:pointer-events-none"
               onClick={() => table.setPageIndex(0)}
               disabled={!table.getCanPreviousPage() || isLoading}
               aria-label="Go to first page"
@@ -1056,20 +1335,20 @@ export function DataGrid<T>({
             </button>
             <button
               type="button"
-              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none"
+              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-border-strong text-fg-secondary hover:bg-surface-muted disabled:opacity-40 disabled:pointer-events-none"
               onClick={() => table.previousPage()}
               disabled={!table.getCanPreviousPage() || isLoading}
               aria-label="Go to previous page"
             >
               <ChevronLeft className="h-4 w-4" strokeWidth={2.5} />
             </button>
-            <span className="px-1.5 text-slate-600 dark:text-slate-400 tabular-nums">
-              {table.getState().pagination.pageIndex + 1}/
+            <span className="px-1.5 text-fg-secondary tabular-nums">
+              Page {table.getState().pagination.pageIndex + 1} of{' '}
               {table.getPageCount() || 1}
             </span>
             <button
               type="button"
-              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none"
+              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-border-strong text-fg-secondary hover:bg-surface-muted disabled:opacity-40 disabled:pointer-events-none"
               onClick={() => table.nextPage()}
               disabled={!table.getCanNextPage() || isLoading}
               aria-label="Go to next page"
@@ -1078,7 +1357,7 @@ export function DataGrid<T>({
             </button>
             <button
               type="button"
-              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none"
+              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-border-strong text-fg-secondary hover:bg-surface-muted disabled:opacity-40 disabled:pointer-events-none"
               onClick={() => table.setPageIndex(table.getPageCount() - 1)}
               disabled={!table.getCanNextPage() || isLoading}
               aria-label="Go to last page"

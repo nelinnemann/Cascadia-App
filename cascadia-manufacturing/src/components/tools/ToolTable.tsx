@@ -25,6 +25,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from '@/components/ui/ContextMenu'
+import { useLifecyclePhases } from '@/hooks/useLifecyclePhases'
 
 interface ToolTableProps {
   items: Array<Tool>
@@ -89,6 +90,14 @@ export function ToolTable({
   pagination,
   onPaginationChange,
 }: ToolTableProps) {
+  // State filter options come from the Tool lifecycle's configuration, not
+  // from a list in code
+  const { data: lifecycle } = useLifecyclePhases('Tool')
+  const stateFilterOptions = (lifecycle?.states ?? []).map((state) => ({
+    label: state.name,
+    value: state.id,
+  }))
+
   const columns: Array<DataGridColumn<Tool>> = [
     {
       id: 'itemNumber',
@@ -102,7 +111,7 @@ export function ToolTable({
           <Link
             to="/tools/$id"
             params={{ id: row.original.id }}
-            className="font-mono text-sm text-sky-600 hover:text-sky-800 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-mono text-sm text-accent-fg hover:text-accent-fg hover:underline"
           >
             {row.original.itemNumber}
           </Link>
@@ -142,7 +151,7 @@ export function ToolTable({
       accessorKey: 'toolSubtype',
       enableFiltering: false,
       cell: ({ getValue }) => (
-        <span className="text-slate-500 dark:text-slate-400">
+        <span className="text-fg-muted">
           {subtypeLabel(getValue() as string | undefined)}
         </span>
       ),
@@ -170,8 +179,8 @@ export function ToolTable({
       header: 'State',
       accessorKey: 'state',
       enableFiltering: true,
-      filterType: 'text',
-      filterPlaceholder: 'Filter state...',
+      filterType: 'multiSelect',
+      filterOptions: stateFilterOptions,
       cell: ({ getValue }) => {
         const value = getValue() as string | undefined
         if (!value) return '-'
@@ -199,7 +208,7 @@ export function ToolTable({
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon" variant="ghost" className="h-8 w-8">
+          <Button size="icon-sm" variant="ghost">
             <MoreVertical className="h-4 w-4" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -224,7 +233,7 @@ export function ToolTable({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => onDelete(tool)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -255,7 +264,7 @@ export function ToolTable({
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => onDelete(tool)}
-                className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                className="text-danger-fg focus:text-danger-fg"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
@@ -274,6 +283,7 @@ export function ToolTable({
 
   return (
     <DataGrid
+      layoutKey="tools"
       data={items}
       columns={columns}
       getRowId={(row) => row.id ?? row.itemNumber ?? ''}

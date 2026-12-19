@@ -7,7 +7,7 @@ import { Plus } from 'lucide-react'
 import { z } from 'zod'
 import type { Part } from '@cascadia/commons/items/types/part'
 import type { ItemFilters } from '@/query'
-import { PageContainer } from '@/components/layout'
+import { PageContainer, PageHeader } from '@/components/layout'
 import { PartTable } from '@/components/parts/PartTable'
 import { ImportButton } from '@/components/import'
 import { useVersionContext } from '@/hooks/useVersionContext'
@@ -38,7 +38,11 @@ import {
   useInvalidateResources,
 } from '@/query'
 import { apiFetch } from '@/api/client'
-import { LifecycleStateCards } from '@/components/items/LifecycleStateCards'
+import {
+  LifecycleStateChips,
+  selectedStateIds,
+  withSelectedStateIds,
+} from '@/components/items/LifecycleStateChips'
 
 // Search schema for URL validation
 const partsSearchSchema = z.object({
@@ -47,8 +51,15 @@ const partsSearchSchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).optional(),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().optional(),
-  filter_state: z.coerce.string().optional(),
+  // One per filterable column of the table: a key the schema drops is a
+  // filter that cannot round-trip through the URL.
+  filter_itemNumber: z.coerce.string().optional(),
+  filter_name: z.coerce.string().optional(),
+  filter_configurable: z.coerce.string().optional(),
   filter_partType: z.coerce.string().optional(),
+  filter_material: z.coerce.string().optional(),
+  filter_state: z.coerce.string().optional(),
+  filter_cost: z.coerce.string().optional(),
   programId: z.string().uuid().optional(),
   designId: z.string().uuid().optional(),
   // Version context params
@@ -106,10 +117,9 @@ function PartsListPage() {
 
   const filters = partFilters(searchParams)
 
-  const { data: designs = [] } = useQuery(designListQuery())
-
   // Get selected design from URL
   const selectedDesignId = searchParams.designId
+  const { data: designs = [] } = useQuery(designListQuery())
   const selectedDesign = designs.find((d) => d.id === selectedDesignId)
 
   // Version context management
@@ -117,11 +127,7 @@ function PartsListPage() {
     useVersionContext(selectedDesignId)
 
   // Server-side DataGrid with URL state sync
-  const {
-    items: parts,
-    total,
-    dataGridProps,
-  } = useServerDataGrid<Part>({
+  const { items: parts, dataGridProps } = useServerDataGrid<Part>({
     query: itemGridQuery<Part>(filters),
   })
 
@@ -174,49 +180,47 @@ function PartsListPage() {
 
   return (
     <PageContainer>
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-            Parts
-          </h1>
-          {selectedDesignId && (
+      <PageHeader
+        title="Parts"
+        badge={
+          selectedDesignId && (
             <Badge variant={getContextBadgeVariant()} className="text-sm">
               {contextLabel}
             </Badge>
-          )}
-        </div>
-        <div className="flex items-center gap-2 mt-4">
-          <ImportButton
-            designId={selectedDesignId}
-            onImportComplete={() => {
-              void invalidate('parts')
-            }}
-          />
-          <Link
-            to="/parts/new"
-            search={
-              selectedDesignId ? { designId: selectedDesignId } : undefined
-            }
-            data-testid="create-part-link"
+          )
+        }
+      >
+        <ImportButton
+          designId={selectedDesignId}
+          onImportComplete={() => {
+            void invalidate('parts')
+          }}
+        />
+        <Link
+          to="/parts/new"
+          search={selectedDesignId ? { designId: selectedDesignId } : undefined}
+          data-testid="create-part-link"
+        >
+          <Button
+            disabled={!isEditable && context.type !== 'main'}
+            data-testid="create-part-button"
           >
-            <Button
-              disabled={!isEditable && context.type !== 'main'}
-              data-testid="create-part-button"
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              Create Part
-            </Button>
-          </Link>
-        </div>
-      </div>
+            <Plus className="h-4 w-4 mr-2" />
+            Create Part
+          </Button>
+        </Link>
+      </PageHeader>
 
-      {/* Stats — one card per lifecycle state, from configuration */}
-      <LifecycleStateCards
+      {/* One chip per lifecycle state that has rows, from configuration */}
+      <LifecycleStateChips
         itemType="Part"
         filters={filters}
-        total={total}
-        totalLabel="Total Parts"
+        selected={selectedStateIds(dataGridProps.columnFilters)}
+        onSelectedChange={(stateIds) =>
+          dataGridProps.onColumnFiltersChange(
+            withSelectedStateIds(dataGridProps.columnFilters, stateIds),
+          )
+        }
       />
 
       {/* Parts Table */}
@@ -226,9 +230,10 @@ function PartsListPage() {
             <div>
               <CardTitle>All Parts</CardTitle>
               <CardDescription>
-                {total} {total === 1 ? 'part' : 'parts'} in the system
+                {dataGridProps.totalRows}{' '}
+                {dataGridProps.totalRows === 1 ? 'part' : 'parts'} in the system
                 {selectedDesign && context.type !== 'main' && (
-                  <span className="ml-2 text-amber-600 dark:text-amber-400">
+                  <span className="ml-2 text-warning-fg">
                     (viewing {contextLabel})
                   </span>
                 )}

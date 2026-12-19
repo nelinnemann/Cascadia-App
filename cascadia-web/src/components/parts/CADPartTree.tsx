@@ -187,23 +187,23 @@ export function CADPartTree({
 
   return (
     <aside
-      className="absolute right-3 top-3 bottom-3 z-20 flex w-[320px] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white/95 text-slate-900 shadow-lg backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
+      className="absolute right-3 top-3 bottom-3 z-20 flex w-[320px] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-border bg-surface/95 text-fg shadow-lg backdrop-blur-sm"
       aria-label="Part structure"
       data-testid="cad-part-tree"
     >
-      <div className="flex shrink-0 items-start justify-between gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
+      <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border px-3 py-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
               Part structure
             </h3>
             {tree.byKey.size > 0 && (
-              <span className="text-[11px] text-slate-400 dark:text-slate-500">
+              <span className="text-[11px] text-fg-subtle">
                 {tree.byKey.size}
               </span>
             )}
           </div>
-          <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 truncate text-[11px] text-fg-muted">
             {partCount > 0
               ? `${partCount} selectable ${partCount === 1 ? 'part' : 'parts'}`
               : 'No part structure in this model'}
@@ -213,7 +213,7 @@ export function CADPartTree({
           type="button"
           onClick={onClose}
           aria-label="Close part tree"
-          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          className="rounded p-1 text-fg-subtle hover:bg-surface-muted hover:text-fg-secondary"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -221,15 +221,15 @@ export function CADPartTree({
 
       {nodes.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-4 text-center">
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-fg-muted">
             No part structure in this model
           </p>
         </div>
       ) : (
         <>
-          <div className="shrink-0 space-y-1.5 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
+          <div className="shrink-0 space-y-1.5 border-b border-border px-3 py-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-fg-subtle" />
               <input
                 type="search"
                 value={query}
@@ -237,11 +237,11 @@ export function CADPartTree({
                 placeholder="Filter by name, number or path…"
                 aria-label="Filter parts"
                 data-testid="cad-part-tree-filter"
-                className="h-7 w-full rounded border border-slate-300 bg-white pl-7 pr-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                className="h-7 w-full rounded border border-border-strong bg-surface pl-7 pr-2 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none"
               />
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="text-[11px] text-fg-muted">
                 {filteredIds
                   ? `${filteredIds.size} matching rows`
                   : tree.roots.length === 0
@@ -287,11 +287,11 @@ export function CADPartTree({
 
           {selectedNode && (
             <div
-              className="flex shrink-0 items-center gap-1 border-b border-slate-200 px-2 py-1.5 text-[11px] dark:border-slate-700"
+              className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5 text-[11px]"
               data-testid="cad-part-tree-selected-actions"
             >
               <span
-                className="min-w-0 flex-1 truncate text-slate-500 dark:text-slate-400"
+                className="min-w-0 flex-1 truncate text-fg-muted"
                 title={selectedNode.name}
               >
                 {selectedNode.name}
@@ -335,11 +335,11 @@ export function CADPartTree({
 
           {!selectedNode && selectedGroup && (
             <div
-              className="flex shrink-0 items-center gap-1 border-b border-slate-200 px-2 py-1.5 text-[11px] dark:border-slate-700"
+              className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5 text-[11px]"
               data-testid="cad-part-tree-group-actions"
             >
               <span
-                className="min-w-0 flex-1 truncate text-slate-500 dark:text-slate-400"
+                className="min-w-0 flex-1 truncate text-fg-muted"
                 title={selectedGroup.label}
               >
                 {selectedGroup.label}{' '}
@@ -402,7 +402,7 @@ export function CADPartTree({
             data-testid="cad-part-tree-rows"
           >
             {rows.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+              <p className="px-3 py-2 text-xs text-fg-muted">
                 No parts match “{query.trim()}”.
               </p>
             ) : (
@@ -434,8 +434,8 @@ export function CADPartTree({
                     }
                     className={`group flex h-7 items-center pr-1 text-xs ${
                       rowSelected
-                        ? 'bg-cyan-600/20 text-slate-900 dark:bg-cyan-500/25 dark:text-white'
-                        : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                        ? 'bg-accent/20 text-fg'
+                        : 'hover:bg-surface-muted'
                     }${hiddenRow ? ' opacity-40' : ''}`}
                     style={{ paddingLeft: `${4 + item.depth * 12}px` }}
                   >
@@ -456,7 +456,7 @@ export function CADPartTree({
                               : 'Expand group'
                           }
                           data-testid="cad-part-tree-group-toggle"
-                          className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                          className="rounded p-0.5 text-fg-subtle hover:bg-surface-strong hover:text-fg"
                         >
                           {expanded.has(item.id) ? (
                             <ChevronDown className="h-3 w-3 shrink-0" />
@@ -471,7 +471,7 @@ export function CADPartTree({
                           aria-expanded={expanded.has(item.id)}
                           aria-selected={isGroupSelected}
                           onClick={() => selectGroup(item)}
-                          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[12px] font-medium text-slate-600 dark:text-slate-300"
+                          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[12px] font-medium text-fg-secondary"
                           title={
                             item.technicalPath !== undefined
                               ? `${item.technicalPath} — merged to ${item.label}`
@@ -486,7 +486,7 @@ export function CADPartTree({
                         >
                           <span className="truncate">{item.label}</span>
                           {!item.synthetic && (
-                            <span className="ml-auto shrink-0 text-[10px] font-normal text-slate-400 dark:text-slate-500">
+                            <span className="ml-auto shrink-0 text-[10px] font-normal text-fg-subtle">
                               {item.partCount}
                             </span>
                           )}
@@ -523,7 +523,7 @@ export function CADPartTree({
                             </span>
                             {node.part.quantity !== undefined &&
                               node.part.quantity !== '' && (
-                                <span className="shrink-0 text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                                <span className="shrink-0 text-[10px] tabular-nums text-fg-muted">
                                   {'\u00D7'}
                                   {node.part.quantity}
                                 </span>
@@ -534,7 +534,7 @@ export function CADPartTree({
                             <span className="shrink-0 font-medium">
                               {node.part.itemNumber}
                             </span>
-                            <span className="truncate text-slate-500 dark:text-slate-400">
+                            <span className="truncate text-fg-muted">
                               {node.part.name ?? node.name}
                             </span>
                           </>
@@ -544,13 +544,13 @@ export function CADPartTree({
                         <ResolutionBadge node={node} />
                         {hiddenRow && (
                           <EyeOff
-                            className="h-3 w-3 shrink-0 text-slate-400"
+                            className="h-3 w-3 shrink-0 text-fg-subtle"
                             aria-label="Hidden part"
                           />
                         )}
                         {node.polygonCount !== undefined &&
                           node.polygonCount > 0 && (
-                            <span className="ml-auto shrink-0 text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                            <span className="ml-auto shrink-0 text-[10px] tabular-nums text-fg-subtle">
                               {formatPolygons(node.polygonCount)}
                             </span>
                           )}
@@ -567,7 +567,7 @@ export function CADPartTree({
                             event.stopPropagation()
                             visibility.onShowOnly(node.nodeKey)
                           }}
-                          className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                          className="rounded p-0.5 text-fg-subtle hover:bg-surface-strong hover:text-fg-secondary"
                         >
                           <Eye className="h-3 w-3" />
                         </button>
@@ -580,7 +580,7 @@ export function CADPartTree({
                             event.stopPropagation()
                             visibility.onHide(node.nodeKey)
                           }}
-                          className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                          className="rounded p-0.5 text-fg-subtle hover:bg-surface-strong hover:text-fg-secondary"
                         >
                           <EyeOff className="h-3 w-3" />
                         </button>
@@ -602,7 +602,7 @@ function ResolutionBadge({ node }: { node: CadModelNode }) {
   if (node.resolution === 'bom') {
     return (
       <span
-        className="inline-flex shrink-0 items-center rounded bg-cyan-500/15 px-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
+        className="inline-flex shrink-0 items-center rounded bg-accent-soft px-1 text-[10px] font-medium text-accent-fg"
         title="Part from the drawing's BOM snapshot row; no PDM item"
         data-testid="cad-part-tree-bom-row"
       >
@@ -612,7 +612,7 @@ function ResolutionBadge({ node }: { node: CadModelNode }) {
   }
   if (node.resolution === 'manual') {
     return (
-      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
+      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-success/15 px-1 text-[10px] font-medium text-success-fg">
         <Link2 className="h-2.5 w-2.5" />
         linked
       </span>
@@ -626,7 +626,7 @@ function ResolutionBadge({ node }: { node: CadModelNode }) {
     if (node.handles && node.handles.length > 0) return null
     return (
       <span
-        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+        className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
         title="No matching part"
         aria-label="No matching part"
         data-testid="cad-part-tree-unmatched"
@@ -636,7 +636,7 @@ function ResolutionBadge({ node }: { node: CadModelNode }) {
   if (node.resolution === 'excluded') {
     return (
       <span
-        className="shrink-0 text-[10px] text-slate-400 dark:text-slate-500"
+        className="shrink-0 text-[10px] text-fg-subtle"
         title="Not a BOM part"
       >
         not a BOM part

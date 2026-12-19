@@ -63,7 +63,7 @@ export function WebhookSecretDialog({
 
         <div className="space-y-4">
           <div className="flex items-center gap-2">
-            <code className="flex-1 rounded bg-slate-100 p-3 text-sm break-all dark:bg-slate-800">
+            <code className="flex-1 rounded bg-surface-muted p-3 text-sm break-all">
               {secret}
             </code>
             <Button
@@ -82,7 +82,7 @@ export function WebhookSecretDialog({
               title="Copy to clipboard"
             >
               {copy === 'copied' ? (
-                <Check className="h-4 w-4 text-green-600" />
+                <Check className="h-4 w-4 text-success-fg" />
               ) : (
                 <Copy className="h-4 w-4" />
               )}
@@ -90,13 +90,13 @@ export function WebhookSecretDialog({
           </div>
 
           {copy === 'failed' && (
-            <p className="text-sm text-destructive">
+            <p className="text-sm text-danger-fg">
               Copying to the clipboard failed. Select the secret above and copy
               it by hand before closing this.
             </p>
           )}
 
-          <div className="flex gap-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          <div className="flex gap-2 rounded border border-warning-border bg-warning-soft p-3 text-sm text-warning-fg">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
               {mode === 'rotated' ? (

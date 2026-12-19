@@ -3,19 +3,14 @@
 
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ClipboardCheck, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
+import { useState } from 'react'
+import type { ColumnFiltersState } from '@/components/ui'
 import type { WorkInstruction } from '@/items/types/work-instruction'
 import type { GridParams, ItemFilters } from '@/query'
-import { PageContainer } from '@/components/layout'
+import { PageContainer, PageHeader } from '@/components/layout'
 import { WorkInstructionTable } from '@/components/work-instructions/WorkInstructionTable'
-import {
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui'
+import { Button } from '@/components/ui'
 import { useAlertDialog } from '@/hooks/useAlertDialog'
 import { useErrorHandler } from '@/hooks/useErrorHandler'
 import {
@@ -25,7 +20,11 @@ import {
   useInvalidateResources,
 } from '@/query'
 import { apiFetch } from '@/api/client'
-import { LifecycleStateCards } from '@/components/items/LifecycleStateCards'
+import {
+  LifecycleStateChips,
+  selectedStateIds,
+  withSelectedStateIds,
+} from '@/components/items/LifecycleStateChips'
 
 const WORK_INSTRUCTION_FILTERS: ItemFilters = { itemType: 'WorkInstruction' }
 
@@ -74,7 +73,10 @@ function WorkInstructionsListPage() {
   )
 
   const workInstructions = page?.items ?? []
-  const total = page?.total ?? 0
+
+  // The table filters in the browser; the page holds the filters so the
+  // state chips and the State column are one filter.
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
 
   const handleEdit = (workInstruction: WorkInstruction) => {
     if (workInstruction.id) {
@@ -123,55 +125,33 @@ function WorkInstructionsListPage() {
 
   return (
     <PageContainer>
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-sky-100 dark:bg-sky-900 rounded-lg">
-            <ClipboardCheck className="h-6 w-6 text-sky-600 dark:text-sky-400" />
-          </div>
-          <div>
-            <h1 className="text-4xl font-bold text-slate-900 dark:text-white">
-              Work Instructions
-            </h1>
-            <p className="text-slate-600 dark:text-slate-400 mt-1">
-              Step-by-step manufacturing procedures
-            </p>
-          </div>
-        </div>
+      <PageHeader title="Work Instructions">
         <Link to="/work-instructions/new">
           <Button>
             <Plus className="h-4 w-4 mr-2" />
             Create Work Instruction
           </Button>
         </Link>
-      </div>
+      </PageHeader>
 
-      {/* Stats — one card per lifecycle state, from configuration */}
-      <LifecycleStateCards
+      {/* One chip per lifecycle state that has rows, from configuration */}
+      <LifecycleStateChips
         itemType="WorkInstruction"
         filters={WORK_INSTRUCTION_FILTERS}
-        total={total}
-        totalLabel="Total"
+        selected={selectedStateIds(columnFilters)}
+        onSelectedChange={(stateIds) =>
+          setColumnFilters(withSelectedStateIds(columnFilters, stateIds))
+        }
       />
 
-      {/* Work Instructions Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>All Work Instructions</CardTitle>
-          <CardDescription>
-            {total} {total === 1 ? 'work instruction' : 'work instructions'} in
-            the system
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <WorkInstructionTable
-            items={workInstructions}
-            onEdit={handleEdit}
-            onDelete={handleDelete}
-            onPresent={handlePresent}
-          />
-        </CardContent>
-      </Card>
+      <WorkInstructionTable
+        items={workInstructions}
+        onEdit={handleEdit}
+        onDelete={handleDelete}
+        onPresent={handlePresent}
+        columnFilters={columnFilters}
+        onColumnFiltersChange={setColumnFilters}
+      />
     </PageContainer>
   )
 }

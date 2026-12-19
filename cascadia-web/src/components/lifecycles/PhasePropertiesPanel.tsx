@@ -30,14 +30,14 @@ interface PhasePropertiesPanelProps {
 }
 
 const colorOptions = [
-  { value: 'gray', label: 'Gray', class: 'bg-slate-400' },
-  { value: 'blue', label: 'Blue', class: 'bg-blue-400' },
-  { value: 'green', label: 'Green', class: 'bg-green-400' },
-  { value: 'yellow', label: 'Yellow', class: 'bg-yellow-400' },
-  { value: 'orange', label: 'Orange', class: 'bg-orange-400' },
-  { value: 'red', label: 'Red', class: 'bg-red-400' },
+  { value: 'gray', label: 'Gray', class: 'bg-surface-stronger' },
+  { value: 'blue', label: 'Blue', class: 'bg-accent-soft' },
+  { value: 'green', label: 'Green', class: 'bg-success-border' },
+  { value: 'yellow', label: 'Yellow', class: 'bg-warning-border' },
+  { value: 'orange', label: 'Orange', class: 'bg-warning-border' },
+  { value: 'red', label: 'Red', class: 'bg-danger-border' },
   { value: 'purple', label: 'Purple', class: 'bg-purple-400' },
-  { value: 'cyan', label: 'Cyan', class: 'bg-cyan-400' },
+  { value: 'cyan', label: 'Cyan', class: 'bg-accent-soft' },
 ]
 
 export function PhasePropertiesPanel({
@@ -56,6 +56,7 @@ export function PhasePropertiesPanel({
         <div className="flex items-center justify-between">
           <CardTitle className="text-base">Phase Properties</CardTitle>
           <Button
+            aria-label="Close"
             type="button"
             variant="ghost"
             size="icon"
@@ -88,7 +89,7 @@ export function PhasePropertiesPanel({
             value={phase.color || 'gray'}
             onValueChange={(value) => handleChange({ color: value })}
           >
-            <SelectTrigger className="h-8 text-sm">
+            <SelectTrigger aria-label="Color" className="h-8 text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -138,13 +139,13 @@ export function PhasePropertiesPanel({
               onChange={(e) =>
                 handleChange({ resetRevisionOnEntry: e.target.checked })
               }
-              className="rounded border-slate-300 dark:border-slate-600"
+              className="rounded border-border-strong"
             />
-            <span className="text-sm text-slate-700 dark:text-slate-300">
+            <span className="text-sm text-fg-secondary">
               Reset revision on entry
             </span>
           </label>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-fg-muted">
             When items enter this phase, their revision starts over
           </p>
         </div>
