@@ -142,9 +142,7 @@ function renderCell(row: CadBomRow, column: CadBomColumn): ReactNode {
   const missing = isCadBomCellMissing(row, column)
 
   if (column.kind === 'name') {
-    return (
-      <span className="font-medium text-fg">{text}</span>
-    )
+    return <span className="font-medium text-fg">{text}</span>
   }
   if (column.kind === 'type') {
     if (missing) return <span className="text-xs text-fg-subtle">{text}</span>

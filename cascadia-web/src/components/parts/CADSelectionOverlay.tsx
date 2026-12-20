@@ -156,9 +156,7 @@ function CADSelectionGroupCaption({
       data-testid="cad-selection-group-caption"
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className="text-xs font-semibold text-fg truncate">
-          {title}
-        </span>
+        <span className="text-xs font-semibold text-fg truncate">{title}</span>
         {badge !== null && (
           <span
             className="inline-flex shrink-0 items-center rounded bg-accent-soft px-1 text-[10px] font-medium text-accent-fg"
@@ -171,9 +169,7 @@ function CADSelectionGroupCaption({
             {badge}
           </span>
         )}
-        <span className="text-[11px] text-fg-muted truncate">
-          {detail}
-        </span>
+        <span className="text-[11px] text-fg-muted truncate">{detail}</span>
         <button
           type="button"
           onClick={() => selection.select(null)}
