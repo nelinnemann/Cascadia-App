@@ -203,13 +203,35 @@ export interface MatchedBomItem {
 }
 
 /**
+ * Every node in a (possibly nested) BOM tree, deduplicated by `masterId` so a
+ * part used under several parents appears once — the same rule the server's
+ * `CadModelNodeService.bomCandidates` applies when it walks the BOM to leaf
+ * depth. A flat list already satisfies it and passes through unchanged; a
+ * nested tree is walked recursively so a matched snapshot row can resolve to a
+ * part at any depth, not only to a top-level child.
+ */
+function flattenBomNodes(nodes: Array<BOMTreeNode>): Array<BOMTreeNode> {
+  const byMaster = new Map<string, BOMTreeNode>()
+  const walk = (list: Array<BOMTreeNode>): void => {
+    for (const node of list) {
+      const key = node.masterId ?? node.itemId
+      if (!byMaster.has(key)) byMaster.set(key, node)
+      if (node.children) walk(node.children)
+    }
+  }
+  walk(nodes)
+  return [...byMaster.values()]
+}
+
+/**
  * The `local` and `library` rows of a DB CAD structure snapshot (schemaVersion
  * 2) that resolve to exactly one PDM BOM child, keyed by the snapshot row's
  * `rowKey`. The shared matcher (`fromDbStructure` + `matchSnapshotRowCandidate`)
  * is the single rule, the same one the GLB tree's handle join uses — a row's
  * exact `itemNumber` that normalises to exactly one BOM child is linkable.
  * `external` rows are PDM edges and already render in the linked tree, so they
- * are not matched here.
+ * are not matched here. Candidates are every BOM descendant (flattened), not
+ * only the direct children, so a nested subassembly's part can resolve too.
  */
 export function matchedBomItemsByRowKey(
   snapshot: CadFileStructure,
@@ -218,7 +240,7 @@ export function matchedBomItemsByRowKey(
   const matched = new Map<string, MatchedBomItem>()
   const bom = fromDbStructure(snapshot)
   if (!bom) return matched
-  const candidates = bomNodes.map((node) =>
+  const candidates = flattenBomNodes(bomNodes).map((node) =>
     toMatchCandidate({
       id: node.itemId,
       masterId: node.masterId ?? node.itemId,

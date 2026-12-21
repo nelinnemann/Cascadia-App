@@ -429,6 +429,22 @@ describe('matchedBomItemsByRowKey', () => {
     expect(matched.get('r1')).toBeUndefined()
   })
 
+  it('resolves a row to a nested BOM child, not only a top-level node', () => {
+    // The BOM tree is nested (root -> child); the library row's itemNumber
+    // names the child. A flat-only candidate set would miss it and leave the
+    // row unmatched (the regression behind the right-click View gap).
+    const root = bomNode('10271')
+    root.children = [bomNode('10273')]
+
+    const matched = matchedBomItemsByRowKey(structure(), [root])
+
+    expect(matched.get('r3')).toMatchObject({
+      itemId: 'item-10273',
+      itemNumber: '10273',
+      itemType: 'Part',
+    })
+  })
+
   it('returns an empty map for a snapshot with no local/library rows', () => {
     const snapshot = structure()
     snapshot.rows = snapshot.rows.filter((row) => row.class === 'external')
