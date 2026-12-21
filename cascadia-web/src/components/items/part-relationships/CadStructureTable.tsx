@@ -8,10 +8,14 @@ import type {
   CadFileStructure,
   CadFileStructureRow,
 } from '@cascadia/commons/vault/file-structure'
+import type { ReactNode } from 'react'
 import type { DataGridColumn } from '@/components/ui/DataGrid'
 import {
   Badge,
   Button,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
   DataGrid,
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -233,13 +237,14 @@ function renderCell(
   row: CadFileStructureRow,
   depth: number,
   column: StructureColumn,
+  renderContextMenu?: (row: CadFileStructureRow) => ReactNode,
 ) {
   const text = columnText(row, column)
   const missing = text === null
   const display = text ?? MISSING
 
   if (column.kind === 'name') {
-    return (
+    const content = (
       <div
         className="flex min-w-0 items-center gap-1.5"
         style={{ paddingLeft: depth * 16 }}
@@ -269,6 +274,14 @@ function renderCell(
           </span>
         ) : null}
       </div>
+    )
+    const contextMenu = renderContextMenu?.(row)
+    if (!contextMenu) return content
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{content}</ContextMenuTrigger>
+        <ContextMenuContent className="w-40">{contextMenu}</ContextMenuContent>
+      </ContextMenu>
     )
   }
   if (column.kind === 'class') {
@@ -315,8 +328,11 @@ function renderCell(
  */
 export function CadStructureTable({
   snapshot,
+  renderContextMenu,
 }: {
   snapshot: CadFileStructure
+  /** Optional right-click menu for a row (e.g. the matched BOM item's View). */
+  renderContextMenu?: (row: CadFileStructureRow) => ReactNode
 }) {
   const rows = useMemo(() => flattenStructureRows(snapshot), [snapshot])
   const columns = useMemo(() => buildStructureColumns(snapshot), [snapshot])
@@ -334,7 +350,12 @@ export function CadStructureTable({
       accessorFn: (entry) => columnText(entry.row, column),
       meta: { width: column.width, align: column.align },
       cell: ({ row }) =>
-        renderCell(row.original.row, row.original.depth, column),
+        renderCell(
+          row.original.row,
+          row.original.depth,
+          column,
+          renderContextMenu,
+        ),
     }))
 
   const toggleColumn = (columnId: string) => {

@@ -19,6 +19,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { BomView } from './BomView'
+import { CAD_BOM_ATTRIBUTE } from './cadBom'
 import type React from 'react'
 import type { CadFileStructure } from '@cascadia/commons/vault/file-structure'
 import type { BomStructureView } from './BomView'
@@ -275,5 +276,38 @@ describe('BomView — CAD structure section', () => {
     expect(screen.getByTestId('cad-structure-loading').textContent).toContain(
       'Loading CAD structure',
     )
+  })
+
+  it('suppresses the legacy CAD-ONLY PARTS section when a snapshot exists, even with CAD_BOM present', () => {
+    render(
+      view({
+        structure: structureView(),
+        attributes: {
+          [CAD_BOM_ATTRIBUTE]: [
+            { Line: '1', CadName: 'LegacyPart', Type: 'Part', Quantity: '1' },
+          ],
+        },
+      }),
+    )
+    // One CAD structure section; the redundant CAD-ONLY PARTS section is gone.
+    expect(screen.getByTestId('cad-structure-section')).toBeTruthy()
+    expect(screen.getByTestId('cad-structure-table')).toBeTruthy()
+    expect(screen.queryByText('CAD-ONLY PARTS')).toBeNull()
+  })
+
+  it('renders the legacy CAD-ONLY PARTS section when no snapshot exists', () => {
+    render(
+      view({
+        structure: structureView({ snapshot: null, anySnapshot: false }),
+        attributes: {
+          [CAD_BOM_ATTRIBUTE]: [
+            { Line: '1', CadName: 'LegacyPart', Type: 'Part', Quantity: '1' },
+          ],
+        },
+      }),
+    )
+    expect(screen.queryByTestId('cad-structure-section')).toBeNull()
+    expect(screen.getByText('CAD-ONLY PARTS')).toBeTruthy()
+    expect(screen.getByText('LegacyPart')).toBeTruthy()
   })
 })

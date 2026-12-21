@@ -21,11 +21,11 @@ import {
   MISSING_CELL,
   buildCadBomColumns,
   cadBomCellText,
-  cadBomRowsFromStructure,
   compareCadBomLines,
   defaultVisibleColumnIds,
   formatCadBomCellValue,
   isCadBomCellMissing,
+  matchedBomItemsByRowKey,
   parseCadBom,
 } from './cadBom'
 import type { CadBomColumn, CadBomRow } from './cadBom'
@@ -356,7 +356,7 @@ describe('compareCadBomLines', () => {
   })
 })
 
-describe('cadBomRowsFromStructure', () => {
+describe('matchedBomItemsByRowKey', () => {
   function structure(): CadFileStructure {
     return {
       schemaVersion: 2,
@@ -410,29 +410,28 @@ describe('cadBomRowsFromStructure', () => {
     }
   }
 
-  it('derives local + library rows from the snapshot and links the resolved one, excluding xref rows', () => {
-    const rows = cadBomRowsFromStructure(structure(), [
+  it('maps the resolved local/library row by rowKey, excluding external rows', () => {
+    const matched = matchedBomItemsByRowKey(structure(), [
       bomNode('10271'),
       bomNode('10273'),
     ])
 
-    expect(rows).toHaveLength(2)
-    expect(rows[0]).toMatchObject({
-      cadName: 'Solid3D_1',
-      type: 'Solid',
-      quantity: '1',
-    })
-    expect(rows[0]?.itemId).toBeUndefined()
-    expect(rows[1]).toMatchObject({
-      cadName: 'EN 1092-1',
+    // The library row (r3, itemNumber 10273) resolves to a BOM child; the
+    // local row (r2) has no itemNumber and the external row (r1) is a PDM
+    // edge, so neither is matched.
+    expect(matched.size).toBe(1)
+    expect(matched.get('r3')).toMatchObject({
       itemId: 'item-10273',
       itemNumber: '10273',
+      itemType: 'Part',
     })
+    expect(matched.get('r2')).toBeUndefined()
+    expect(matched.get('r1')).toBeUndefined()
   })
 
-  it('returns no rows for a snapshot with no local/library rows', () => {
+  it('returns an empty map for a snapshot with no local/library rows', () => {
     const snapshot = structure()
     snapshot.rows = snapshot.rows.filter((row) => row.class === 'external')
-    expect(cadBomRowsFromStructure(snapshot, [bomNode('10271')])).toEqual([])
+    expect(matchedBomItemsByRowKey(snapshot, [bomNode('10271')]).size).toBe(0)
   })
 })

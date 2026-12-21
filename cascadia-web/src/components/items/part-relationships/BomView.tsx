@@ -12,13 +12,15 @@ import {
 import { useMemo } from 'react'
 import { formatPartDesignation } from '@cascadia/commons/types/variants'
 import { CadBomTable } from './CadBomTable'
-import { cadBomRowsFromStructure, parseCadBom } from './cadBom'
+import { matchedBomItemsByRowKey, parseCadBom } from './cadBom'
 import { CadStructureTable } from './CadStructureTable'
 import type { BOMTreeNode } from '@/components/bom/types'
 import type { ColumnDefinition } from '@/components/bom/BomTreeView'
 import type { OptionModel } from '@cascadia/commons/types/variants'
-import type { CadFileStructure } from '@cascadia/commons/vault/file-structure'
-import type { CadBomRow } from './cadBom'
+import type {
+  CadFileStructure,
+  CadFileStructureRow,
+} from '@cascadia/commons/vault/file-structure'
 import { NativeSelect } from '@/components/ui/NativeSelect'
 import { Badge, Button, Card, CardContent } from '@/components/ui'
 import { ContextMenuItem } from '@/components/ui/ContextMenu'
@@ -108,18 +110,12 @@ export function BomView({
 }) {
   const navigate = useNavigate()
 
-  // Local CAD parts: from the drawing's DB structure snapshot (the same source
-  // the GLB tree matches against) when one exists, otherwise the legacy
-  // `attributes.CAD_BOM` rows. They are not relationship edges and not items —
-  // just rows the connector/drawing reports; a row whose item number resolves to
-  // exactly one BOM child becomes linkable.
-  const cadBomRows = useMemo(
-    () =>
-      structure?.snapshot
-        ? cadBomRowsFromStructure(structure.snapshot, bomNodes)
-        : parseCadBom(attributes),
-    [structure?.snapshot, bomNodes, attributes],
-  )
+  // Local CAD parts: the legacy `attributes.CAD_BOM` rows, shown only when the
+  // selected drawing has no DB structure snapshot. When a snapshot exists, the
+  // CAD STRUCTURE section is the single source of the drawing's rows and this
+  // legacy section is suppressed. They are not relationship edges and not items
+  // — just rows the connector reports.
+  const cadBomRows = useMemo(() => parseCadBom(attributes), [attributes])
 
   // Product variants: show the Option column only when the tree has a
   // conditioned line somewhere, so an unconfigured BOM looks as it always did.
@@ -247,10 +243,28 @@ export function BomView({
     )
   }
 
-  // CAD-only rows: a row matched to exactly one BOM child gets a View action.
-  const renderCadBomContextMenu = (row: CadBomRow) => {
-    if (!row.itemId || !row.itemType) return null
-    const route = getItemDetailPath(row.itemType, row.itemId)
+  // A snapshot turns on the separate CAD STRUCTURE section. When no native
+  // file has one yet (legacy drawings), the tab renders exactly as before.
+  const structureSnapshot = structure?.snapshot ?? null
+  const showStructure = Boolean(structure?.anySnapshot)
+
+  // The selected drawing's rows that resolved to a PDM BOM child, keyed by the
+  // snapshot row key — the CAD structure table's right-click View target. The
+  // shared matcher (the GLB tree's rule) is the single source of truth.
+  const matchedByRowKey = useMemo(
+    () =>
+      structureSnapshot
+        ? matchedBomItemsByRowKey(structureSnapshot, bomNodes)
+        : new Map<
+            string,
+            { itemId: string; itemNumber: string; itemType: string }
+          >(),
+    [structureSnapshot, bomNodes],
+  )
+  const renderStructureContextMenu = (row: CadFileStructureRow) => {
+    const matched = matchedByRowKey.get(row.rowKey)
+    if (!matched) return null
+    const route = getItemDetailPath(matched.itemType, matched.itemId)
     if (!route) return null
     return (
       <ContextMenuItem onClick={() => navigate({ to: route })}>
@@ -259,11 +273,6 @@ export function BomView({
       </ContextMenuItem>
     )
   }
-
-  // A snapshot turns on the separate CAD STRUCTURE section. When no native
-  // file has one yet (legacy drawings), the tab renders exactly as before.
-  const structureSnapshot = structure?.snapshot ?? null
-  const showStructure = Boolean(structure?.anySnapshot)
 
   return (
     <Card>
@@ -306,15 +315,12 @@ export function BomView({
                 renderContextMenu={renderBomContextMenu}
               />
             )}
-            {cadBomRows.length > 0 && (
+            {!structureSnapshot && cadBomRows.length > 0 && (
               <section className="mt-6 border-t border-border pt-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted mb-2">
                   {SECTION_CAD_ONLY_PARTS}
                 </h3>
-                <CadBomTable
-                  rows={cadBomRows}
-                  renderContextMenu={renderCadBomContextMenu}
-                />
+                <CadBomTable rows={cadBomRows} />
               </section>
             )}
             <div
@@ -363,6 +369,7 @@ export function BomView({
                   <CadStructureTable
                     key={structure.selectedFileId ?? 'snapshot'}
                     snapshot={structureSnapshot}
+                    renderContextMenu={renderStructureContextMenu}
                   />
                   <p
                     className="mt-2 text-[11px] leading-relaxed text-fg-subtle"
@@ -447,10 +454,7 @@ export function BomView({
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted mb-2">
                   {SECTION_CAD_ONLY_PARTS}
                 </h3>
-                <CadBomTable
-                  rows={cadBomRows}
-                  renderContextMenu={renderCadBomContextMenu}
-                />
+                <CadBomTable rows={cadBomRows} />
               </section>
             )}
 
