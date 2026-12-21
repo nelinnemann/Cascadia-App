@@ -222,10 +222,13 @@ export class CadModelNodeService {
             base.part = nested.part
             if (nested.bomRow !== undefined) base.bomRow = nested.bomRow
             base.resolution = nested.resolution
-            base.snapshotSource = nested.snapshotSource
+            if (nested.snapshotSource !== undefined) {
+              base.snapshotSource = nested.snapshotSource
+            }
             if (nested.snapshotItemId !== undefined) {
               base.snapshotItemId = nested.snapshotItemId
             }
+            if (nested.owner !== undefined) base.owner = nested.owner
           }
         }
 
@@ -262,7 +265,8 @@ export class CadModelNodeService {
   ): Promise<
     | (CadModelNodePartResolution & {
         snapshotItemId?: string
-        snapshotSource: 'assembly' | 'nested'
+        snapshotSource?: 'assembly' | 'nested'
+        owner?: CadModelNodeCandidate
       })
     | null
   > {
@@ -270,16 +274,19 @@ export class CadModelNodeService {
     let remainingPath = nodePath?.slice()
     let snapshot: BomSnapshot = rootSnapshot
     let nestedItemId: string | undefined
+    let owner: CadModelNodeCandidate | undefined
 
     const resolved = (
       row: BomSnapshotRow,
     ): CadModelNodePartResolution & {
       snapshotItemId?: string
       snapshotSource: 'assembly' | 'nested'
+      owner?: CadModelNodeCandidate
     } => ({
       ...this.partForSnapshotRow(row, candidates),
       snapshotItemId: nestedItemId,
       snapshotSource: nestedItemId === undefined ? 'assembly' : 'nested',
+      ...(owner !== undefined ? { owner } : {}),
     })
 
     for (let depth = 0; depth < MAX_NESTED_XREF_DEPTH; depth++) {
@@ -318,8 +325,15 @@ export class CadModelNodeService {
       )
       if (!nestedCandidate) return null
 
+      // The xref names a real PDM part: it is the owner of every leaf under it.
+      owner = toNodePart(nestedCandidate)
+
       const nested = await loadSnapshot(nestedCandidate.itemId)
-      if (!nested) return null
+      if (!nested) {
+        // That part has no snapshot yet, so the leaf itself cannot be proven —
+        // but its owning part is known, and the client may navigate to it.
+        return { part: null, resolution: 'unmatched', owner }
+      }
 
       nestedItemId = nested.ownerItemId
       const ancestorPathLength = remaining.length - ancestor.suffix.length

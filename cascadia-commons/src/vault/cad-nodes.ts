@@ -165,6 +165,15 @@ export interface CadModelNode {
    * opened" apart from "this row came from a subassembly's snapshot".
    */
   snapshotItemId?: string
+  /**
+   * The PLM part that owns the drawing this node's row came from — the
+   * containing xref item for a leaf that is itself a virtual row (`bom`) or an
+   * unmatched node under a nested xref. It is a real item with a detail page,
+   * so a client can offer "Open" to the containing part even when the leaf has
+   * no item of its own. Absent when the node itself is a PLM part (`handle` /
+   * `auto` / `manual`) or has no provable owner.
+   */
+  owner?: CadModelNodeCandidate
 }
 
 /**

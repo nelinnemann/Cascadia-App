@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { partIdentity } from './part-tree-order'
-import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
+import type {
+  CadModelNode,
+  CadModelNodeCandidate,
+} from '@cascadia/commons/vault/cad-nodes'
 
 /**
  * What a grouping-row selection in the part tree amounts to.
@@ -54,4 +57,22 @@ export function summarizeSelectionGroup(
     resolved: resolvedNodes.length,
     uniformPart: uniform ? (first?.part ?? null) : null,
   }
+}
+
+/**
+ * The one owner every selected leaf shares, or null.
+ *
+ * A leaf under a nested xref carries `owner` — the containing xref's item —
+ * even when the leaf itself is a virtual BOM row. A bucket of such leaves all
+ * point at that one item, so the group menu can offer to open it. Mixed,
+ * empty, or unowned groups have no owner.
+ */
+export function uniformOwnerOf(
+  nodes: ReadonlyArray<CadModelNode>,
+): CadModelNodeCandidate | null {
+  const first = nodes[0]?.owner ?? null
+  if (first === null || nodes.length === 0) return null
+  return nodes.every((node) => node.owner?.itemId === first.itemId)
+    ? first
+    : null
 }

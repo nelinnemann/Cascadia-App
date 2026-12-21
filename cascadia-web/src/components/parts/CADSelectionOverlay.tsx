@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { bomRowLabel, isBomRowPart, isPlmPart } from './cad-node-part'
-import { summarizeSelectionGroup } from './cad-selection-group'
+import { summarizeSelectionGroup, uniformOwnerOf } from './cad-selection-group'
 import type { CADPartTreeVisibility } from './CADPartTree'
 import type { CADSelectionState } from './useCADSelectionState'
 import type { CadModelNode } from '@cascadia/commons/vault/cad-nodes'
@@ -222,10 +222,12 @@ export function CADSelectionMenu({
       )
       const { total, uniformPart } = summarizeSelectionGroup(nodes)
       // The group row's own candidate wins; fall back to a uniform member for
-      // merged rows. A synthetic Local parts row has neither.
+      // merged rows. A synthetic Local parts row has neither — but a bucket of
+      // virtual leaves under one xref all share that xref as their owner.
       const groupPart =
         group.candidate ??
-        (uniformPart !== null && isPlmPart(uniformPart) ? uniformPart : null)
+        (uniformPart !== null && isPlmPart(uniformPart) ? uniformPart : null) ??
+        uniformOwnerOf(nodes)
       const groupRoute = groupPart
         ? getItemDetailPath(groupPart.itemType, groupPart.itemId)
         : null
@@ -317,12 +319,20 @@ export function CADSelectionMenu({
   }
 
   // Only a real PLM item has a detail page. A virtual part (a row of the
-  // drawing's own BOM) has geometry and a name, and no page to open.
+  // drawing's own BOM) has geometry and a name, and no page to open — unless it
+  // sits under a nested xref whose item the API resolved as its owner, in which
+  // case the leaf opens the containing part.
   const plmPart = isPlmPart(node.part) ? node.part : null
   const bomRow = isBomRowPart(node.part) ? node.part : null
+  const owner = node.owner ?? null
   const route = plmPart
     ? getItemDetailPath(plmPart.itemType, plmPart.itemId)
-    : null
+    : owner
+      ? getItemDetailPath(owner.itemType, owner.itemId)
+      : null
+  // The Open label names what it opens: the node's own number for a PLM part
+  // (the existing wording stays), the owner's number for a leaf under an xref.
+  const openTarget = plmPart ? '' : owner ? ` ${owner.itemNumber}` : ''
 
   return (
     <ContextMenuContent className="max-w-xs">
@@ -338,6 +348,7 @@ export function CADSelectionMenu({
       {route ? (
         <>
           <ContextMenuItem
+            data-testid="cad-selection-open-new-tab"
             onClick={() =>
               // noopener/noreferrer: the new tab must not get a handle back to
               // this window through `opener`.
@@ -345,11 +356,14 @@ export function CADSelectionMenu({
             }
           >
             <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
-            Open in new tab
+            Open{openTarget} in new tab
           </ContextMenuItem>
-          <ContextMenuItem onClick={() => navigate({ to: route })}>
+          <ContextMenuItem
+            data-testid="cad-selection-open"
+            onClick={() => navigate({ to: route })}
+          >
             <MousePointerClick className="mr-1.5 h-3.5 w-3.5" />
-            Open
+            Open{openTarget}
           </ContextMenuItem>
         </>
       ) : (

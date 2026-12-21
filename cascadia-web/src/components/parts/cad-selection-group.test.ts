@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { describe, expect, it } from 'vitest'
-import { summarizeSelectionGroup } from './cad-selection-group'
+import { summarizeSelectionGroup, uniformOwnerOf } from './cad-selection-group'
 import type {
   CadModelNode,
   CadModelNodeBomRowPart,
@@ -106,5 +106,52 @@ describe('summarizeSelectionGroup', () => {
     expect(summary.total).toBe(0)
     expect(summary.resolved).toBe(0)
     expect(summary.uniformPart).toBeNull()
+  })
+})
+
+describe('uniformOwnerOf', () => {
+  const owned = (name: string, owner: CadModelNodeCandidate): CadModelNode =>
+    nodeOf({
+      nodeKey: `10233/${name}`,
+      name,
+      path: ['10233', name],
+      part: virtualPart(name, name),
+      resolution: 'bom',
+      owner,
+    })
+
+  it('names the owner every leaf under one xref shares', () => {
+    const owner = itemPart('10233')
+    const result = uniformOwnerOf([
+      owned('Top og Bund', owner),
+      owned('Body_4', owner),
+    ])
+    expect(result).not.toBeNull()
+    expect(result?.itemNumber).toBe('10233')
+  })
+
+  it('returns null when a leaf has no owner', () => {
+    const owner = itemPart('10233')
+    const unowned = nodeOf({
+      nodeKey: '10233/lone',
+      name: 'lone',
+      path: ['10233', 'lone'],
+      part: virtualPart('lone', 'lone'),
+      resolution: 'bom',
+    })
+    expect(uniformOwnerOf([owned('Top og Bund', owner), unowned])).toBeNull()
+  })
+
+  it('returns null for two different owners', () => {
+    expect(
+      uniformOwnerOf([
+        owned('a', itemPart('10233')),
+        owned('b', itemPart('10234')),
+      ]),
+    ).toBeNull()
+  })
+
+  it('returns null for an empty selection', () => {
+    expect(uniformOwnerOf([])).toBeNull()
   })
 })
