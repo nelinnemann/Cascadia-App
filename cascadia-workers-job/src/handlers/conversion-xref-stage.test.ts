@@ -25,13 +25,15 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { stageXrefsWith } from './conversion'
+import { stageXrefsWith, xrefRecordsFromStructure } from './conversion'
 import type {
   BomXrefRecord,
   XrefRecordSet,
   XrefStageSource,
 } from './conversion'
+import type { CadFileStructure } from '@cascadia/commons/vault/file-structure'
 
 const ROOT_ITEM = 'item-10272'
 
@@ -398,5 +400,122 @@ describe('stageXrefsWith', () => {
       }),
     ])
     expect(staged.warnings.join('\n')).toContain('no PDM target item')
+  })
+})
+
+describe('xrefRecordsFromStructure', () => {
+  function row(
+    name: string,
+    occurrencePaths: Array<Array<string>>,
+    itemNumber?: string,
+  ): CadFileStructure['rows'][number] {
+    return {
+      rowKey: `r-${name}`,
+      parentRowKey: null,
+      class: 'external',
+      name,
+      label: name,
+      quantity: 1,
+      occurrencePaths,
+      ...(itemNumber === undefined ? {} : { itemNumber }),
+    }
+  }
+
+  function snapshot(
+    rows: CadFileStructure['rows'],
+    references: CadFileStructure['references'],
+  ): CadFileStructure {
+    return {
+      schemaVersion: 2,
+      cadSystem: 'BricsCAD V27.1',
+      generator: 'cascadia-bricscad-connector/1.5.76',
+      rows,
+      references,
+    }
+  }
+
+  it('maps references to xref records with path, basename, blockName and targetItemNumber, and no sha256', () => {
+    const records = xrefRecordsFromStructure(
+      snapshot(
+        [
+          row('10271', [['499']], '10271'),
+          row('10292', [['1EC17'], ['1EC5A']]),
+          // A local row is never a reference.
+          {
+            rowKey: 'r-local',
+            parentRowKey: null,
+            class: 'local',
+            name: 'Cyklon Krop',
+            label: 'Cyklon krop',
+            quantity: 1,
+            occurrencePaths: [['8A5']],
+          },
+        ],
+        [
+          {
+            path: '..\\01 Parts\\10271.dwg',
+            fileName: '10271.dwg',
+            occurrencePaths: [['499']],
+          },
+          {
+            path: '..\\01 Parts\\10292.dwg',
+            fileName: '10292.dwg',
+            occurrencePaths: [['1EC17'], ['1EC5A']],
+          },
+        ],
+      ),
+    )
+
+    expect(records).toEqual([
+      {
+        path: '..\\01 Parts\\10271.dwg',
+        basename: '10271.dwg',
+        blockName: '10271',
+        targetItemNumber: '10271',
+        sha256: null,
+      },
+      {
+        path: '..\\01 Parts\\10292.dwg',
+        basename: '10292.dwg',
+        blockName: '10292',
+        targetItemNumber: null,
+        sha256: null,
+      },
+    ])
+  })
+
+  it('joins by file-name stem when the occurrence paths are empty', () => {
+    const records = xrefRecordsFromStructure(
+      snapshot(
+        [row('10271', [], '10271')],
+        [{ path: '10271.dwg', fileName: '10271.dwg', occurrencePaths: [] }],
+      ),
+    )
+
+    expect(records).toEqual([
+      {
+        path: '10271.dwg',
+        basename: '10271.dwg',
+        blockName: '10271',
+        targetItemNumber: '10271',
+        sha256: null,
+      },
+    ])
+  })
+
+  it('returns no records for a snapshot with no references', () => {
+    expect(xrefRecordsFromStructure(snapshot([], []))).toEqual([])
+  })
+})
+
+describe('createDbXrefStageSource — no .bom.json', () => {
+  it('reads cad_file_structures, not a .bom.json sidecar', async () => {
+    const source = await fs.readFile(
+      fileURLToPath(new URL('./conversion.ts', import.meta.url)),
+      'utf8',
+    )
+    expect(source).toContain('cadFileStructures')
+    expect(source).not.toContain("%bom.json'")
+    expect(source).not.toContain('BomSnapshot')
   })
 })

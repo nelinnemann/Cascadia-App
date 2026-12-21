@@ -48,7 +48,7 @@ import { and, desc, eq, inArray, isNull, like, sql } from 'drizzle-orm'
 import { db } from '@cascadia/api/db'
 import { takeFirst } from '@cascadia/api/db/take-first'
 import { itemRelationships, items } from '@cascadia/api/db/schema/items'
-import { vaultFiles } from '@cascadia/api/db/schema/vault'
+import { cadFileStructures, vaultFiles } from '@cascadia/api/db/schema/vault'
 import { JobService } from '@cascadia/api/jobs/JobService'
 import { NonRetryableJobError } from '@cascadia/api/jobs/execution-errors'
 import { cadConversionConfig } from '@cascadia/api/jobs/definitions/conversion/config'
@@ -94,6 +94,10 @@ import type {
 import type { CadNodeManifestEntry, GlbNodeStats } from './glb-nodes'
 import type { OptionApplicability } from '@cascadia/commons/types/variants'
 import type { FileRecord } from '@cascadia/commons/vault/types'
+import type {
+  CadFileStructure,
+  CadFileStructureRow,
+} from '@cascadia/commons/vault/file-structure'
 import type {
   CadConversionPayload,
   CadConversionResult,
@@ -689,9 +693,54 @@ export interface BomXrefRecord {
   sha256?: string | null
 }
 
-interface BomSnapshot {
-  xrefs?: Array<BomXrefRecord>
-  sourceFileSha256?: string
+/** A stable key for comparing occurrence-path token lists (null = no paths). */
+function occurrencePathsKey(paths: Array<Array<string>>): string | null {
+  if (paths.length === 0) return null
+  return JSON.stringify(paths)
+}
+
+/** The drawing stem of a reference file name (basename without the `.dwg`). */
+function dwgStem(fileName: string): string {
+  const basename = fileName.replace(/\\/g, '/').split('/').pop() ?? fileName
+  return basename.replace(/\.dwg$/i, '')
+}
+
+/**
+ * Map a DB CAD structure snapshot (schemaVersion 2) to the xref records the
+ * staging walk consumes. `references[]` carries the authoritative stored path
+ * and file name; the external rows (`class === 'external'`) carry the CAD block
+ * name and the PDM item number when the connector knew it. They are joined by
+ * occurrence paths — the connector writes them 1:1 — with the file-name stem as
+ * the fallback join for a reference whose paths are empty. sha256 is not part
+ * of the v2 contract, so it stays null.
+ */
+export function xrefRecordsFromStructure(
+  snapshot: CadFileStructure,
+): Array<BomXrefRecord> {
+  const externalByPaths = new Map<string, CadFileStructureRow>()
+  const externalByName = new Map<string, CadFileStructureRow>()
+  for (const row of snapshot.rows) {
+    if (row.class !== 'external') continue
+    const key = occurrencePathsKey(row.occurrencePaths)
+    if (key !== null) externalByPaths.set(key, row)
+    externalByName.set(row.name.trim().toLowerCase(), row)
+  }
+  const records: Array<BomXrefRecord> = []
+  for (const reference of snapshot.references) {
+    const stem = dwgStem(reference.fileName)
+    const key = occurrencePathsKey(reference.occurrencePaths)
+    const row =
+      (key !== null ? externalByPaths.get(key) : undefined) ??
+      externalByName.get(stem.toLowerCase())
+    records.push({
+      path: reference.path,
+      basename: reference.fileName,
+      blockName: row?.name ?? stem,
+      targetItemNumber: row?.itemNumber ?? null,
+      sha256: null,
+    })
+  }
+  return records
 }
 
 /** Where one drawing's xref rows came from. */
@@ -1151,33 +1200,43 @@ export async function stageXrefsWith(
 }
 
 /** The database and vault implementation of {@link XrefStageSource}. */
-function createDbXrefStageSource(storage: {
+export function createDbXrefStageSource(storage: {
   retrieve: (storagePath: string) => Promise<Buffer>
 }): XrefStageSource {
   return {
     async recordsFor(itemId) {
-      const snapshotRow = firstRow(
+      // The DB CAD structure snapshot (schemaVersion 2), bound to the item's
+      // latest native DWG file version. This is the post-`.bom.json` source:
+      // the connector stores the snapshot in `cad_file_structures` per file
+      // version through PUT /files/:fileId/structure, and the worker no longer
+      // reads a sidecar. `references[]` are the drawing's direct xrefs.
+      const dwgRow = firstRow(
         await db
-          .select()
+          .select({ id: vaultFiles.id })
           .from(vaultFiles)
           .where(
             and(
               eq(vaultFiles.itemId, itemId),
-              sql`${vaultFiles.fileName} ilike '%bom.json'`,
+              sql`${vaultFiles.originalFileName} ilike '%.dwg'`,
               isNull(vaultFiles.deletedAt),
             ),
           )
           .orderBy(desc(vaultFiles.uploadedAt))
           .limit(1),
       )
-      if (snapshotRow) {
-        const snapshotBytes = await storage.retrieve(snapshotRow.storagePath)
-        const snapshot = JSON.parse(
-          snapshotBytes.toString('utf8'),
-        ) as BomSnapshot
-        return {
-          records: Array.isArray(snapshot.xrefs) ? snapshot.xrefs : [],
-          source: 'snapshot',
+      if (dwgRow) {
+        const structure = firstRow(
+          await db
+            .select({ snapshot: cadFileStructures.snapshot })
+            .from(cadFileStructures)
+            .where(eq(cadFileStructures.vaultFileId, dwgRow.id))
+            .limit(1),
+        )
+        if (structure?.snapshot) {
+          return {
+            records: xrefRecordsFromStructure(structure.snapshot),
+            source: 'snapshot',
+          }
         }
       }
       // Fallback without a snapshot: the item's own BOM children by item number,
