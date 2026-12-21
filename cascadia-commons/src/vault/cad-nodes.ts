@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import { z } from 'zod'
+import type { CadFileStructure } from './file-structure'
 
 /**
  * Naming an assembly model's parts: the shapes and the matcher, with no
@@ -316,6 +317,49 @@ export function parseBomSnapshot(raw: string): BomSnapshot | null {
       typeof record.dwgFileName === 'string' ? record.dwgFileName : undefined,
     rows,
   }
+}
+
+/**
+ * Adapt a DB CAD structure snapshot (schemaVersion 2) to the matcher's
+ * schemaVersion-1 row shape, so the handle-join and row→item rules below run
+ * on the database snapshot exactly as they ran on the retired `*.bom.json`
+ * sidecar. The mapping is mechanical, never a re-derivation:
+ *
+ * - `occurrencePaths` is the v2 spelling of `paths`;
+ * - `class: "external"` is the v2 spelling of `xref` (`library`/`local` keep);
+ * - `quantity` is numeric in v2, so it is stringified for the v1 cells;
+ * - v2 has no row `number` cell (order is `rowKey` + `parentRowKey`), so the
+ *   display-number cell stays empty and the row's own `name`/`label` remain the
+ *   identity (a v2 `name` is always non-blank, so the empty `number` never
+ *   renders).
+ *
+ * Returns null when the snapshot carries no joinable rows, so a caller keeps
+ * the handle-less name-matching path exactly as if there were no snapshot.
+ */
+export function fromDbStructure(
+  snapshot: CadFileStructure,
+): BomSnapshot | null {
+  const rows: Array<BomSnapshotRow> = []
+  for (const row of snapshot.rows) {
+    const paths = row.occurrencePaths
+      .map(normalizePath)
+      .filter((path): path is Array<string> => path !== null && path.length > 0)
+    if (paths.length === 0) continue
+    rows.push({
+      rowKey: row.rowKey,
+      number: '',
+      name: row.name,
+      quantity: String(row.quantity),
+      class: row.class === 'external' ? 'xref' : row.class,
+      cadLine: row.cadLine,
+      properties: row.properties,
+      itemNumber: row.itemNumber,
+      itemName: row.itemName,
+      paths,
+    })
+  }
+  if (rows.length === 0) return null
+  return { schemaVersion: 1, rows }
 }
 
 /**

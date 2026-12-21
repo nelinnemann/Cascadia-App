@@ -21,6 +21,7 @@ import {
   MISSING_CELL,
   buildCadBomColumns,
   cadBomCellText,
+  cadBomRowsFromStructure,
   compareCadBomLines,
   defaultVisibleColumnIds,
   formatCadBomCellValue,
@@ -28,6 +29,8 @@ import {
   parseCadBom,
 } from './cadBom'
 import type { CadBomColumn, CadBomRow } from './cadBom'
+import type { BOMTreeNode } from '@/components/bom/types'
+import type { CadFileStructure } from '@cascadia/commons/vault/file-structure'
 
 /** The connector's example payload, in its own (line 2, 10, 1) order. */
 const attributes: Record<string, unknown> = {
@@ -350,5 +353,86 @@ describe('compareCadBomLines', () => {
       'A',
       'B',
     ])
+  })
+})
+
+describe('cadBomRowsFromStructure', () => {
+  function structure(): CadFileStructure {
+    return {
+      schemaVersion: 2,
+      cadSystem: 'BricsCAD V27.1',
+      generator: 'cascadia-bricscad-connector/1.5.76',
+      rows: [
+        {
+          rowKey: 'r1',
+          parentRowKey: null,
+          class: 'external',
+          name: '10271',
+          label: '10271',
+          quantity: 1,
+          occurrencePaths: [['499']],
+          itemNumber: '10271',
+        },
+        {
+          rowKey: 'r2',
+          parentRowKey: null,
+          class: 'local',
+          name: 'Solid3D_1',
+          label: 'Solid3D_1',
+          quantity: 1,
+          occurrencePaths: [['8A5']],
+          properties: { Type: 'Solid' },
+        },
+        {
+          rowKey: 'r3',
+          parentRowKey: null,
+          class: 'library',
+          name: 'EN 1092-1',
+          label: 'Flange',
+          quantity: 2,
+          occurrencePaths: [['3B1D']],
+          itemNumber: '10273',
+        },
+      ],
+      references: [],
+    }
+  }
+
+  function bomNode(itemNumber: string): BOMTreeNode {
+    return {
+      itemId: `item-${itemNumber}`,
+      masterId: `master-${itemNumber}`,
+      itemNumber,
+      name: `Part ${itemNumber}`,
+      itemType: 'Part',
+      revision: 'A',
+      state: 'Draft',
+    }
+  }
+
+  it('derives local + library rows from the snapshot and links the resolved one, excluding xref rows', () => {
+    const rows = cadBomRowsFromStructure(structure(), [
+      bomNode('10271'),
+      bomNode('10273'),
+    ])
+
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({
+      cadName: 'Solid3D_1',
+      type: 'Solid',
+      quantity: '1',
+    })
+    expect(rows[0]?.itemId).toBeUndefined()
+    expect(rows[1]).toMatchObject({
+      cadName: 'EN 1092-1',
+      itemId: 'item-10273',
+      itemNumber: '10273',
+    })
+  })
+
+  it('returns no rows for a snapshot with no local/library rows', () => {
+    const snapshot = structure()
+    snapshot.rows = snapshot.rows.filter((row) => row.class === 'external')
+    expect(cadBomRowsFromStructure(snapshot, [bomNode('10271')])).toEqual([])
   })
 })

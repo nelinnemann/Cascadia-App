@@ -17,6 +17,9 @@ import type { DataGridColumn } from '@/components/ui/DataGrid'
 import {
   Badge,
   Button,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
   DataGrid,
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -41,7 +44,14 @@ import {
  * order, which is the connector's own. The state is per-mount and
  * deliberately not persisted.
  */
-export function CadBomTable({ rows }: { rows: Array<CadBomRow> }) {
+export function CadBomTable({
+  rows,
+  renderContextMenu,
+}: {
+  rows: Array<CadBomRow>
+  /** Optional right-click menu for a row (e.g. the matched BOM item's View). */
+  renderContextMenu?: (row: CadBomRow) => ReactNode
+}) {
   const columns = useMemo(() => buildCadBomColumns(rows), [rows])
   const [visibleColumnIds, setVisibleColumnIds] = useState<Set<string>>(
     () => new Set(defaultVisibleColumnIds(columns)),
@@ -68,7 +78,7 @@ export function CadBomTable({ rows }: { rows: Array<CadBomRow> }) {
         header: column.label,
         accessorFn: (row) => cadBomColumnValue(row, column),
         meta: { width: column.width, align: column.align },
-        cell: ({ row }) => renderCell(row.original, column),
+        cell: ({ row }) => renderCell(row.original, column, renderContextMenu),
       })),
     [visibleColumns],
   )
@@ -137,12 +147,24 @@ export function CadBomTable({ rows }: { rows: Array<CadBomRow> }) {
 }
 
 /** One cell, rendered in the same tokens as the BOM tree's cells. */
-function renderCell(row: CadBomRow, column: CadBomColumn): ReactNode {
+function renderCell(
+  row: CadBomRow,
+  column: CadBomColumn,
+  renderContextMenu?: (row: CadBomRow) => ReactNode,
+): ReactNode {
   const text = cadBomCellText(row, column)
   const missing = isCadBomCellMissing(row, column)
 
   if (column.kind === 'name') {
-    return <span className="font-medium text-fg">{text}</span>
+    const content = <span className="font-medium text-fg">{text}</span>
+    const contextMenu = renderContextMenu?.(row)
+    if (!contextMenu) return content
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{content}</ContextMenuTrigger>
+        <ContextMenuContent className="w-40">{contextMenu}</ContextMenuContent>
+      </ContextMenu>
+    )
   }
   if (column.kind === 'type') {
     if (missing) return <span className="text-xs text-fg-subtle">{text}</span>

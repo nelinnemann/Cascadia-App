@@ -6,6 +6,7 @@ import {
   bomRowPart,
   createNodeResolutionContext,
   findXrefAncestorRow,
+  fromDbStructure,
   isGeometryContainerName,
   matchNestedLocalRowPath,
   matchNestedSnapshotRow,
@@ -25,7 +26,12 @@ import type {
 } from '@cascadia/commons/vault/cad-nodes'
 import { StorageFactory } from '@/vault/storage/storage-factory'
 import { db } from '@/db'
-import { cadModelNodeLinks, items, vaultFiles } from '@/db/schema'
+import {
+  cadFileStructures,
+  cadModelNodeLinks,
+  items,
+  vaultFiles,
+} from '@/db/schema'
 import { NotFoundError, ValidationError } from '@/errors'
 import { ItemRelationshipService } from '@/items/services/ItemRelationshipService'
 
@@ -543,17 +549,48 @@ export class CadModelNodeService {
   /**
    * The item's latest BOM structure snapshot, parsed, or null.
    *
-   * The connector uploads `<dwg>_bom.json` beside the drawing (the server
-   * dot-sanitises the name, hence the loose suffix test). A non-null snapshot
-   * switches the read to native DWG identity (handle chain + row's exact item
-   * number); null means the model is treated as handle-less and keeps the name
-   * matcher, so a STEP model or a drawing without a snapshot behaves exactly as
-   * it did before. Any failure answers null. Parsed snapshots are cached by
-   * file identity + content hash; nothing is written back.
+   * The current source is the database CAD structure snapshot
+   * (`cad_file_structures`, schemaVersion 2), bound to the item's latest native
+   * DWG file version; the connector stores it through `PUT /files/:id/structure`.
+   * It is adapted to the matcher's row shape by {@link fromDbStructure}. When no
+   * DB snapshot has been sent yet, the retired `<dwg>_bom.json` sidecar remains
+   * the legacy fallback (the server dot-sanitises its name, hence the loose
+   * suffix test). A non-null snapshot switches the read to native DWG identity
+   * (handle chain + row's exact item number); null means the model is treated as
+   * handle-less and keeps the name matcher. Any failure answers null. Parsed
+   * sidecar snapshots are cached by file identity + content hash; nothing is
+   * written back.
    */
   private static async bomSnapshotFor(
     itemId: string,
   ): Promise<BomSnapshot | null> {
+    // DB snapshot (schemaVersion 2): the item's latest native DWG row and its
+    // structure row. One indexed query; no storage read, so no cache needed.
+    const [dwg] = await db
+      .select({ id: vaultFiles.id })
+      .from(vaultFiles)
+      .where(
+        and(
+          eq(vaultFiles.itemId, itemId),
+          sql`${vaultFiles.originalFileName} ilike '%.dwg'`,
+          isNull(vaultFiles.deletedAt),
+        ),
+      )
+      .orderBy(desc(vaultFiles.uploadedAt))
+      .limit(1)
+    if (dwg) {
+      const [structure] = await db
+        .select({ snapshot: cadFileStructures.snapshot })
+        .from(cadFileStructures)
+        .where(eq(cadFileStructures.vaultFileId, dwg.id))
+        .limit(1)
+      if (structure?.snapshot) {
+        return fromDbStructure(structure.snapshot)
+      }
+    }
+
+    // Legacy `.bom.json` sidecar fallback (unchanged for drawings without a DB
+    // snapshot).
     const [file] = await db
       .select({
         id: vaultFiles.id,

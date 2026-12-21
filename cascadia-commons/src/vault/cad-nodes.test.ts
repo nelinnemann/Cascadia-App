@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Cascadia PLM LLC
 
 import {
+  fromDbStructure,
   matchNode,
   matchNodeInPath,
   normalizeCadName,
   toMatchCandidate,
 } from './cad-nodes'
 import type { MatchCandidate } from './cad-nodes'
+import type { CadFileStructure } from './file-structure'
 
 /**
  * What a name in a CAD file is allowed to mean.
@@ -279,5 +281,92 @@ describe('matchNodeInPath', () => {
         onlyAssembly,
       ),
     ).toBeNull()
+  })
+})
+
+describe('fromDbStructure', () => {
+  function structure(rows: CadFileStructure['rows']): CadFileStructure {
+    return {
+      schemaVersion: 2,
+      cadSystem: 'BricsCAD V27.1',
+      generator: 'cascadia-bricscad-connector/1.5.76',
+      rows,
+      references: [],
+    }
+  }
+
+  it('adapts a v2 snapshot to the matcher row shape (external -> xref, numeric quantity, occurrencePaths -> paths)', () => {
+    const bom = fromDbStructure(
+      structure([
+        {
+          rowKey: 'r1',
+          parentRowKey: null,
+          class: 'external',
+          name: '10271',
+          label: '10271',
+          quantity: 1,
+          occurrencePaths: [['499']],
+          itemNumber: '10271',
+        },
+        {
+          rowKey: 'r2',
+          parentRowKey: null,
+          class: 'local',
+          name: 'Cyklon Krop',
+          label: 'Cyklon krop',
+          quantity: 1,
+          occurrencePaths: [['8A5']],
+          properties: { Type: 'SheetMetal' },
+        },
+        {
+          rowKey: 'r3',
+          parentRowKey: null,
+          class: 'library',
+          name: 'EN 1092-1',
+          label: 'Flange',
+          quantity: 2,
+          occurrencePaths: [['3B1D']],
+        },
+      ]),
+    )
+
+    expect(bom).not.toBeNull()
+    expect(bom?.rows).toEqual([
+      expect.objectContaining({
+        class: 'xref',
+        name: '10271',
+        quantity: '1',
+        itemNumber: '10271',
+        paths: [['499']],
+      }),
+      expect.objectContaining({
+        class: 'local',
+        name: 'Cyklon Krop',
+        quantity: '1',
+        properties: { Type: 'SheetMetal' },
+      }),
+      expect.objectContaining({
+        class: 'library',
+        name: 'EN 1092-1',
+        quantity: '2',
+      }),
+    ])
+  })
+
+  it('returns null for a snapshot with no joinable rows (empty occurrence paths)', () => {
+    const bom = fromDbStructure(
+      structure([
+        {
+          rowKey: 'r1',
+          parentRowKey: null,
+          class: 'local',
+          name: 'NoPath',
+          label: 'NoPath',
+          quantity: 1,
+          occurrencePaths: [],
+        },
+      ]),
+    )
+    expect(bom).toBeNull()
   })
 })

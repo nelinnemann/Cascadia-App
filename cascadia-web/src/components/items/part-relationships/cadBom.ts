@@ -16,6 +16,14 @@
  * the mainline `DataGrid`, which owns the grid and its sorting.
  */
 
+import {
+  fromDbStructure,
+  matchSnapshotRowCandidate,
+  toMatchCandidate,
+} from '@cascadia/commons/vault/cad-nodes'
+import type { BOMTreeNode } from '@/components/bom/types'
+import type { CadFileStructure } from '@cascadia/commons/vault/file-structure'
+
 /** The `attributes` key the connector writes the local-part rows to. */
 export const CAD_BOM_ATTRIBUTE = 'CAD_BOM'
 
@@ -64,6 +72,14 @@ export interface CadBomRow {
    * rows becomes one column, so no property list is hard-coded here.
    */
   properties: Record<string, unknown>
+  /**
+   * When the row resolved to exactly one PDM BOM child (same rule as the GLB
+   * tree's handle join), the item a right-click navigates to. Absent on a
+   * CAD-only row that has no PDM item behind it.
+   */
+  itemId?: string
+  itemNumber?: string
+  itemType?: string
 }
 
 export type CadBomColumnKind = 'name' | 'type' | 'qty' | 'property'
@@ -170,6 +186,58 @@ export function parseCadBom(
       type: textOf(record.Type) ?? textOf(properties.Type),
       quantity: textOf(record.Quantity),
       properties,
+    })
+  }
+  return rows
+}
+
+/**
+ * The CAD-only local rows from a DB CAD structure snapshot (schemaVersion 2),
+ * matched to the assembly's BOM edges the same way the GLB tree resolves nodes:
+ * a row's exact `itemNumber` that normalises to exactly one BOM child becomes a
+ * linkable item; any other `local` row (or a `library` row whose identity did
+ * not resolve) stays a plain CAD-only row. `external` rows are PDM edges and
+ * already render in the linked tree, so they are not repeated here.
+ *
+ * The shape is `CadBomRow` so the existing table renders unchanged; the snapshot
+ * is adapted through the shared matcher (`fromDbStructure` +
+ * `matchSnapshotRowCandidate`) rather than a second, divergent rule.
+ */
+export function cadBomRowsFromStructure(
+  snapshot: CadFileStructure,
+  bomNodes: Array<BOMTreeNode>,
+): Array<CadBomRow> {
+  const bom = fromDbStructure(snapshot)
+  if (!bom) return []
+  const candidates = bomNodes.map((node) =>
+    toMatchCandidate({
+      id: node.itemId,
+      masterId: node.masterId ?? node.itemId,
+      itemNumber: node.itemNumber,
+      name: node.name,
+      itemType: node.itemType,
+      revision: node.revision,
+      state: node.state,
+    }),
+  )
+  const rows: Array<CadBomRow> = []
+  for (const row of bom.rows) {
+    if (row.class !== 'local' && row.class !== 'library') continue
+    const matched = matchSnapshotRowCandidate(row, candidates)
+    const properties = row.properties ?? {}
+    rows.push({
+      line: row.cadLine ?? row.rowKey ?? null,
+      cadName: row.name,
+      type: textOf(properties.Type),
+      quantity: row.quantity ?? null,
+      properties,
+      ...(matched
+        ? {
+            itemId: matched.itemId,
+            itemNumber: matched.itemNumber,
+            itemType: matched.itemType,
+          }
+        : {}),
     })
   }
   return rows
