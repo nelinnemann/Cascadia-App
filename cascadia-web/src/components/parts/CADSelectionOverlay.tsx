@@ -130,22 +130,27 @@ function CADSelectionGroupCaption({
   const keys = new Set(selection.selectedNodeKeys)
   const nodes = selection.nodes.filter((node) => keys.has(node.nodeKey))
   const { total, resolved, uniformPart } = summarizeSelectionGroup(nodes)
+  const uniformPlmPart =
+    uniformPart !== null && isPlmPart(uniformPart) ? uniformPart : null
+  const ownerPart = group.candidate ?? uniformOwnerOf(nodes)
 
   let title = group.label
   let detail = `${total} ${total === 1 ? 'part' : 'parts'} selected`
   let badge: string | null = null
-  if (group.candidate) {
-    title = `${total} \u00D7 ${group.candidate.itemNumber}`
-    detail = group.candidate.name ?? 'linked parts'
+  if (uniformPlmPart !== null) {
+    // Every leaf is the same PLM part: the count really is instances of it.
+    title = `${total} \u00D7 ${uniformPlmPart.itemNumber}`
+    detail = uniformPlmPart.name ?? 'linked parts'
     badge = 'linked'
   } else if (uniformPart !== null && isBomRowPart(uniformPart)) {
     title = `${total} \u00D7 ${bomRowLabel(uniformPart)}`
     detail = 'drawing BOM parts'
     badge = 'BOM'
-  } else if (uniformPart !== null && isPlmPart(uniformPart)) {
-    title = `${total} \u00D7 ${uniformPart.itemNumber}`
-    detail = uniformPart.name ?? 'linked parts'
-    badge = 'linked'
+  } else if (ownerPart !== null) {
+    // The selected leaves are local geometry inside an owning part, not
+    // occurrences of it: name the owner once and count the geometry.
+    title = ownerPart.itemNumber
+    detail = `${total} ${total === 1 ? 'solid' : 'solids'} selected`
   } else if (total > 0) {
     detail = `${total} ${total === 1 ? 'part' : 'parts'} \u00B7 ${resolved} resolved`
   }
@@ -221,13 +226,17 @@ export function CADSelectionMenu({
         keys.has(candidate.nodeKey),
       )
       const { total, uniformPart } = summarizeSelectionGroup(nodes)
+      const uniformPlmPart =
+        uniformPart !== null && isPlmPart(uniformPart) ? uniformPart : null
       // The group row's own candidate wins; fall back to a uniform member for
       // merged rows. A synthetic Local parts row has neither — but a bucket of
       // virtual leaves under one xref all share that xref as their owner.
       const groupPart =
-        group.candidate ??
-        (uniformPart !== null && isPlmPart(uniformPart) ? uniformPart : null) ??
-        uniformOwnerOf(nodes)
+        group.candidate ?? uniformPlmPart ?? uniformOwnerOf(nodes)
+      // The target is the owner (not uniform instances of a part) when there
+      // is no uniform PLM member but an owner still resolves: the selected
+      // leaves are geometry inside the part, not occurrences of it.
+      const ownerBased = uniformPlmPart === null && groupPart !== null
       const groupRoute = groupPart
         ? getItemDetailPath(groupPart.itemType, groupPart.itemId)
         : null
@@ -235,13 +244,17 @@ export function CADSelectionMenu({
         <ContextMenuContent className="max-w-xs">
           <ContextMenuLabel className="truncate">
             {groupPart
-              ? `${total} \u00D7 ${groupPart.itemNumber}`
+              ? ownerBased
+                ? groupPart.itemNumber
+                : `${total} \u00D7 ${groupPart.itemNumber}`
               : group.label}
           </ContextMenuLabel>
           <ContextMenuSeparator />
           <ContextMenuItem disabled>
             <MousePointerClick className="mr-1.5 h-3.5 w-3.5" />
-            {selection.selectedNodeKeys.length} parts selected
+            {ownerBased
+              ? `${selection.selectedNodeKeys.length} ${selection.selectedNodeKeys.length === 1 ? 'solid' : 'solids'} selected`
+              : `${selection.selectedNodeKeys.length} parts selected`}
           </ContextMenuItem>
           {groupRoute && (
             <>
